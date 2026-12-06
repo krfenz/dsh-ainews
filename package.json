@@ -1,0 +1,59 @@
+{
+  "name": "dsh-ainews",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "AI 早茶 · 输入栏里的本周 AI 前沿与每天一学 AI 基础（AI news digest and daily AI basics, one dock panel). English: a leisure plugin that fetches this week's AI news from public RSS feeds and shows one AI-basics card per day, all without page or token cost until you ask the agent to summarize.",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "ai-news",
+    "learning",
+    "rss",
+    "dock"
+  ],
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "locale",
+    "docs",
+    "icon.svg"
+  ],
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/krfenz/dsh-ainews.git"
+  },
+  "homepage": "https://github.com/krfenz/dsh-ainews#readme",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

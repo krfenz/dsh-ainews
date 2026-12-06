@@ -1,0 +1,396 @@
+// dsh-ainews host half: tool calls, the /ainews command, the local feed cache,
+// and the panel payload the composer-dock chip renders.
+//
+// Everything that reaches the panel is computed locally (RSS fetch + ranking +
+// card deck). The plug-in itself never calls a model; token cost only starts
+// when the agent is asked to read a digest and summarize it.
+
+import { collectNews, isAiRelated, SOURCES } from './lib/feed.js';
+import { heatByDay, rank } from './lib/rank.js';
+import { createFeedCache } from './lib/cache.js';
+import {
+  CARDS,
+  TOPICS,
+  cardForDay,
+  cardText,
+  pickCard,
+  randomCard,
+  topicName,
+} from './lib/cards.js';
+
+const DAY = 86_400_000;
+const DAY_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
+const WEEK_VERSION = 1;
+
+const textOutput = (description) => ({
+  description,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { text: { type: 'string' } },
+    required: ['text'],
+  },
+  render: (_args, value) => [{ type: 'text', text: String(value?.text ?? '') }],
+});
+
+function presentCall(title) {
+  return () => ({ card: 'generic', title, kind: 'other' });
+}
+
+function safeGet(ctx, key) {
+  try {
+    return typeof ctx?.get === 'function' ? ctx.get(key) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveHome(ctx) {
+  const profileContext = safeGet(ctx, 'profileContext');
+  if (typeof profileContext?.home === 'string' && profileContext.home.length > 0) return profileContext.home;
+  if (typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.length > 0) return process.env.DSH_HOME;
+  const base = process.env.USERPROFILE || process.env.HOME || process.cwd();
+  return `${base}/.dsh`;
+}
+
+function resolveProfileName(ctx) {
+  const profileContext = safeGet(ctx, 'profileContext');
+  if (typeof profileContext?.name === 'string' && profileContext.name.length > 0) return profileContext.name;
+  if (typeof process.env.DSH_PROFILE === 'string' && process.env.DSH_PROFILE.length > 0) return process.env.DSH_PROFILE;
+  return 'default';
+}
+
+function dataDirectory(ctx) {
+  return `${resolveHome(ctx)}/ainews/${resolveProfileName(ctx)}`;
+}
+
+function shortDate(value) {
+  if (!Number.isFinite(value)) return '无日期';
+  const date = new Date(value);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function clock(value) {
+  const date = new Date(Number.isFinite(value) ? value : Date.now());
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function weekNumber(now) {
+  const date = new Date(now);
+  const start = new Date(date.getFullYear(), 0, 1);
+  const days = Math.floor((date - start) / DAY);
+  return Math.ceil((days + start.getDay() + 1) / 7);
+}
+
+function parseCount(value, fallback, min, max) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(number)));
+}
+
+/** Lazy, cached news service shared by tools and the command. */
+function createNewsService(ctx) {
+  const directory = dataDirectory(ctx);
+  const cache = createFeedCache(`${directory}/feeds`, { ttlMs: 2 * DAY });
+  let report = null;
+  let pending = null;
+
+  async function refresh({ force = false } = {}) {
+    if (!force && report && Date.now() - report.fetchedAt < 30 * 60_000) return report;
+    if (pending) return pending;
+    pending = (async () => {
+      const cachedById = {};
+      const usable = {};
+      for (const source of SOURCES) {
+        const cached = await cache.read(source.id);
+        cachedById[source.id] = cached?.data
+          ? { etag: cached.data.etag, lastModified: cached.data.lastModified }
+          : undefined;
+        if (!force && cached?.fresh && Array.isArray(cached.data?.items)) usable[source.id] = cached.data;
+      }
+      const missing = force ? SOURCES : SOURCES.filter((source) => !usable[source.id]);
+      const collected = await collectNews(missing, { timeoutMs: 4000, cachedById });
+      const statuses = [];
+      const items = [];
+      const failures = [];
+      for (const source of SOURCES) {
+        if (usable[source.id]) {
+          items.push(...usable[source.id].items);
+          statuses.push({ id: source.id, name: source.name, items: usable[source.id].items.length, fetchedAt: usable[source.id].fetchedAt, cached: true });
+          continue;
+        }
+        const result = collected.results.find((entry) => entry.id === source.id);
+        if (!result) continue;
+        if (result.notModified) {
+          const cached = await cache.read(source.id);
+          if (cached?.data?.items) {
+            items.push(...cached.data.items);
+            statuses.push({ id: source.id, name: source.name, items: cached.data.items.length, fetchedAt: cached.data.fetchedAt, cached: true });
+          }
+          continue;
+        }
+        if (result.error || !Array.isArray(result.items)) {
+          const cached = await cache.read(source.id);
+          if (cached?.data?.items) {
+            items.push(...cached.data.items);
+            statuses.push({ id: source.id, name: source.name, items: cached.data.items.length, fetchedAt: cached.data.fetchedAt, cached: true, stale: true });
+          } else {
+            failures.push({ id: source.id, name: source.name, error: result.error || 'empty feed' });
+            statuses.push({ id: source.id, name: source.name, items: 0, fetchedAt: result.fetchedAt, error: result.error || 'empty feed' });
+          }
+          continue;
+        }
+        await cache.write(source.id, {
+          etag: result.etag,
+          lastModified: result.lastModified,
+          fetchedAt: result.fetchedAt,
+          items: result.items,
+        });
+        items.push(...result.items);
+        statuses.push({ id: source.id, name: source.name, items: result.items.length, fetchedAt: result.fetchedAt, cached: false });
+      }
+      const anyFresh = statuses.some((status) => !status.cached && !status.error);
+      report = {
+        items,
+        statuses,
+        failures,
+        fetchedAt: Date.now(),
+        offline: !anyFresh,
+        degraded: cache.degraded(),
+      };
+      return report;
+    })().finally(() => {
+      pending = null;
+    });
+    return pending;
+  }
+
+  return { refresh, directory, degraded: () => cache.degraded() };
+}
+
+function filterByTopic(items, topic) {
+  const needle = String(topic || '').trim().toLowerCase();
+  if (!needle) return items;
+  return items.filter((item) => `${item.title} ${item.summary}`.toLowerCase().includes(needle));
+}
+
+function briefLines(news, { days = 7, count = 5, topic = '', now = Date.now() } = {}) {
+  const pool = filterByTopic(news.items, topic).filter((item) => isAiRelated(`${item.title} ${item.summary}`));
+  const ranked = rank(pool, { days, count, now });
+  const lines = [];
+  if (news.offline) lines.push(`⚠ 离线模式：全源抓取失败，显示缓存（${clock(news.fetchedAt)}）`);
+  lines.push(`AI 早茶 · 第 ${weekNumber(now)} 周 · 最近 ${days} 天`);
+  if (ranked.length === 0) {
+    lines.push('本周没有抓到相关新闻；试试 /ainews sources 看各源状态。');
+    return { lines, ranked };
+  }
+  ranked.forEach((item, index) => {
+    lines.push(`${index + 1}. ${item.title}`);
+    lines.push(`   ${item.sourceName} · ${shortDate(item.date)} · ${item.why}`);
+  });
+  const footer = `数据抓取于 ${clock(news.fetchedAt)} · ${news.statuses.length} 源 · 本地计算 0 token`;
+  lines.push(footer);
+  return { lines, ranked };
+}
+
+/** Structured payload consumed by the dock panel (one `key|value` line each). */
+function panelPayload(news, { days = 7, now = Date.now(), card = null } = {}) {
+  const { ranked } = briefLines(news, { days, count: 5, now });
+  const heat = heatByDay(ranked.length > 0 ? news.items : [], { now, days });
+  const today = card || cardForDay(CARDS, now);
+  const lines = [`早安|AI 早茶 · 第 ${weekNumber(now)} 周`];
+  for (const item of ranked.slice(0, 5)) {
+    lines.push(`热榜|${item.title}|${item.sourceName}|${shortDate(item.date)}`);
+  }
+  if (ranked.length === 0) lines.push('热榜|本周没有抓到新闻，看看信源状态|—|—');
+  lines.push(`画布|${heat.join(',')}|${DAY_NAMES.slice(0, days).join(',')}`);
+  if (today) {
+    lines.push(`一学|${today.title.zh}|${today.one}|${today.q}`);
+  }
+  const offline = news.offline ? ' · 离线缓存' : '';
+  lines.push(`脚注|抓取于 ${clock(news.fetchedAt)} · ${news.statuses.filter((s) => !s.error).length} 源${offline} · 0 token`);
+  if (news.failures.length > 0) {
+    lines.push(`警告|${news.failures.map((failure) => `${failure.name}: ${failure.error}`).join('；')}`);
+  }
+  return lines.join('\n');
+}
+
+function sourcesText(news, now = Date.now()) {
+  const lines = [`AI 早茶 · 信源状态（抓取于 ${clock(news.fetchedAt)}）`];
+  for (const status of news.statuses) {
+    const state = status.error ? `失败：${status.error}` : status.cached ? (status.stale ? '缓存（源失败）' : '缓存命中') : '已更新';
+    lines.push(`· ${status.name}：${status.items} 条 · ${state} · ${clock(status.fetchedAt)}`);
+  }
+  if (news.failures.length > 0) lines.push(`⚠ ${news.failures.length} 个源失败，面板会显示缓存内容。`);
+  if (news.offline) lines.push('⚠ 全部源都失败，当前为离线缓存模式。');
+  return lines.join('\n');
+}
+
+function quizText(topic, count, now = Date.now()) {
+  const target = pickCard(CARDS, topic);
+  const pool = target
+    ? [target]
+    : CARDS.slice().sort((a, b) => (a.id + now).localeCompare(b.id + now));
+  const picked = pool.slice(0, Math.min(count, pool.length));
+  const lines = ['🧠 今日小测（先自己答，答案在最后）', ''];
+  picked.forEach((card, index) => lines.push(`${index + 1}. [${topicName(card.topic, 'zh')}] ${card.q}`));
+  lines.push('', '— 答案 —');
+  picked.forEach((card, index) => lines.push(`${index + 1}. ${card.a}`));
+  return lines.join('\n');
+}
+
+function cardLines(card) {
+  if (!card) return ['一学||今天没有卡片|'];
+  return [`一学|${card.title.zh}|${card.one}|${card.q}`];
+}
+
+function learnText(topic) {
+  if (String(topic || '').toLowerCase() === 'topics') {
+    return ['📚 AI 早茶 · 可选主题'].concat(TOPICS.map((item) => `· ${item.zh}（${item.id}）`)).join('\n');
+  }
+  const card = topic ? pickCard(CARDS, topic) : cardForDay(CARDS);
+  if (!card) {
+    return `没有找到主题「${topic}」。可用：${TOPICS.map((item) => item.zh).join('、')}；或 /ainews learn topics 看卡片名。`;
+  }
+  return cardText(card, { showAnswer: true });
+}
+
+function buildTools(ctx, service) {
+  return [
+    {
+      name: 'ainews_brief',
+      description: 'Get this week\'s top AI news from public RSS feeds (Hugging Face, OpenAI, Google AI, MIT Tech Review, Hacker News), ranked by source weight, freshness and topic, computed locally with no token cost until you summarize it.',
+      parameters: {
+        days: { type: 'integer', description: 'Look-back window in days, 1–30. Default 7 (this week).' },
+        count: { type: 'integer', description: 'How many headlines to return, 1–20. Default 5.' },
+        topic: { type: 'string', description: 'Optional keyword filter, e.g. "agent", "模型", "safety".' },
+      },
+      output: textOutput('Ranked AI news digest'),
+      presentCall: presentCall('AI 早茶 · 本周要闻'),
+      async execute(args) {
+        const news = await service.refresh({ force: false });
+        const days = parseCount(args?.days, 7, 1, 30);
+        const count = parseCount(args?.count, 5, 1, 20);
+        const { lines } = briefLines(news, { days, count, topic: String(args?.topic || ''), now: Date.now() });
+        return { text: lines.join('\n') };
+      },
+    },
+    {
+      name: 'ainews_learn',
+      description: 'Show one short AI-basics card: a one-liner, an everyday analogy, a self-check question and its answer. Use it when the user wants to learn something small.',
+      parameters: {
+        topic: { type: 'string', description: 'Card id or topic id (base, arch, train, serve, app). Omit for today\'s card; use "topics" to list them. Use "random" for a random card.' },
+      },
+      output: textOutput('One AI-basics card'),
+      presentCall: presentCall('AI 早茶 · 今日一学'),
+      async execute(args) {
+        const topic = String(args?.topic || '').trim();
+        if (topic.toLowerCase() === 'random') {
+          const card = randomCard(CARDS, '');
+          return { text: cardText(card, { showAnswer: true }) };
+        }
+        return { text: learnText(topic) };
+      },
+    },
+    {
+      name: 'ainews_quiz',
+      description: 'Ask a few self-check questions from the AI-basics deck, with the answers at the end. Great for a two-minute review.',
+      parameters: {
+        topic: { type: 'string', description: 'Optional card id or topic id to quiz on; omit for a mixed quiz.' },
+        count: { type: 'integer', description: 'Number of questions, 1–5. Default 3.' },
+      },
+      output: textOutput('Self-check quiz with answers'),
+      presentCall: presentCall('AI 早茶 · 小测'),
+      async execute(args) {
+        const topic = String(args?.topic || '').trim();
+        const count = parseCount(args?.count, 3, 1, 5);
+        return { text: quizText(topic, count, Date.now()) };
+      },
+    },
+    {
+      name: 'ainews_sources',
+      description: 'Report the health of every news source: item count, last fetch time, cache hit, staleness and offline state.',
+      parameters: {},
+      output: textOutput('News source health'),
+      presentCall: presentCall('AI 早茶 · 信源状态'),
+      async execute() {
+        const news = await service.refresh({ force: false });
+        return { text: sourcesText(news, Date.now()) };
+      },
+    },
+  ];
+}
+
+function buildCommand(service) {
+  return {
+    definitionId: 'dsh-ainews:command',
+    name: 'ainews',
+    description: 'AI 早茶：/ainews（面板数据）、/ainews brief [天数] [条数]、/ainews learn [主题|random|topics]、/ainews quiz [数量]、/ainews sources',
+    handler: async (invocation) => {
+      const words = String(invocation?.rawInput || '').trim().split(/\s+/).filter(Boolean);
+      const sub = (words[0] || 'panel').toLowerCase();
+      try {
+        if (sub === 'brief') {
+          const news = await service.refresh({ force: true });
+          const { lines } = briefLines(news, {
+            days: parseCount(words[1], 7, 1, 30),
+            count: parseCount(words[2], 5, 1, 20),
+            now: Date.now(),
+          });
+          return { kind: 'success', text: lines.join('\n') };
+        }
+        if (sub === 'learn') {
+          return { kind: 'success', text: learnText(words.slice(1).join(' ')) };
+        }
+        if (sub === 'quiz') {
+          return { kind: 'success', text: quizText('', parseCount(words[1], 3, 1, 5), Date.now()) };
+        }
+        if (sub === 'sources') {
+          const news = await service.refresh({ force: false });
+          return { kind: 'success', text: sourcesText(news, Date.now()) };
+        }
+        if (sub === 'card') {
+          const card = randomCard(CARDS, '');
+          return { kind: 'success', text: cardText(card, { showAnswer: true }) };
+        }
+        if (sub === 'next') {
+          const card = randomCard(CARDS, '');
+          return { kind: 'success', text: cardLines(card).join('\n') };
+        }
+        const news = await service.refresh({ force: false });
+        return { kind: 'success', text: panelPayload(news, { now: Date.now() }) };
+      } catch (error) {
+        return { kind: 'error', text: `AI 早茶出错了：${error instanceof Error ? error.message : String(error)}` };
+      }
+    },
+  };
+}
+
+export const PLUGIN_NAME = 'dsh-ainews';
+export const WEEK_NAMES = DAY_NAMES;
+
+export function apply(ctx) {
+  const service = createNewsService(ctx);
+
+  ctx.inject(['tools'], (scope) => {
+    for (const definition of buildTools(ctx, service)) {
+      scope.tools.register(definition);
+    }
+  });
+
+  ctx.inject(['commands'], (scope) => {
+    scope.commands.register(buildCommand(service));
+  });
+
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('ainews', {
+      directory: () => service.directory,
+      refresh: (options) => service.refresh(options || {}),
+      cards: CARDS,
+      topics: TOPICS,
+    });
+  }
+}
+
+export { briefLines, panelPayload, sourcesText, quizText, learnText, weekNumber, parseCount };

@@ -1,0 +1,8 @@
+# dsh-ainews bundle patch.
+#
+# One plain insert row and no config block: dsh-market hot-mounts plain rows,
+# while a row carrying `config` needs a restart (learned from the first two
+# plugins). Every default lives in lib/cache.js, so this row is behaviour-free.
+- insert:
+    - id: ainews
+      name: dsh-ainews
