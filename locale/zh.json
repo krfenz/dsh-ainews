@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AI 早茶",
-    "description": "工作区里的一块 canvas：蓝色小肥鱼游动的水族箱，本周 AI 新闻像小纸船一样漂着（点一条复制关键词），沙上放着今天的一张 AI 基础知识卡（单击看答案、双击换一张）。浏览 0 token，免登录、无遥测。",
+    "description": "工作区里的一块 canvas：蓝色小肥鱼游动的水族箱，本周 AI 新闻像小纸船一样漂着（点一条复制关键词，点「译」按需译成中文），沙上放着今天的一张 AI 基础知识卡（单击看答案、双击换一张）。浏览 0 token，翻译一条一次模型调用、译文缓存，免登录、无遥测。",
     "detail": "docs/DETAIL.zh.md"
   },
   "panel": "AI 早茶",
@@ -20,5 +20,9 @@
   "week": "第 {n} 周",
   "sources": "{n} 源",
   "tokens": "浏览 0 token",
-  "reopen": "刷新"
+  "reopen": "刷新",
+  "translate": "译",
+  "translating": "翻译中…",
+  "translated": "已译好",
+  "translateFailed": "翻译失败"
 }

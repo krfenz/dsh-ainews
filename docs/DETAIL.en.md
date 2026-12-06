@@ -112,3 +112,19 @@ search or straight into a question for the agent.
 
 **Where is the refresh button?** Reopening the panel fetches the latest cache; the same 30-minute
 throttle applies, so there is nothing to press.
+
+## Translate one headline (the only model call)
+
+The canvas spends no tokens by default. Every English headline carries a small `ZH` chip:
+
+1. Click it → `POST /dsh-ainews/api/translate` with `{"title": "..."}`.
+2. The host checks `<DSH home>/ainews/<profile>/translations.json` first (keyed by headline,
+   capped at 400 entries). A hit returns without calling a model.
+3. On a miss it makes one call: the system prompt asks for the translation only, `maxTokens: 220`,
+   typically **150–400 tokens** per headline.
+4. The translation appears under the title and is persisted, so reopening the canvas is free.
+5. Route selection: plugin config `translation.provider` / `translation.model` wins; otherwise the
+   first provider from `llm.listProviders()` that can list a model. With no model available the panel
+   flashes "Translation failed: no translation model is configured" instead of going blank.
+
+Concurrent clicks coalesce per headline (single-flight); failures are not cached, so a retry works.

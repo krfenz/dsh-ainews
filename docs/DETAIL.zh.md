@@ -105,3 +105,19 @@ docs/DETAIL.*.md    你正在读的文件
 **能换新闻源吗？** 改 `lib/feed.js` 的 `SOURCES`，其余无需动。
 
 **为什么没有刷新按钮？** 重新打开面板就会取最新缓存；30 分钟内不会重复抓取。
+
+## 译一条标题（本插件唯一的模型调用）
+
+画布默认不花 token。每条英文标题右上角有一个 26×18 的「译」小片：
+
+1. 点「译」→ `POST /dsh-ainews/api/translate`，请求体只有 `{"title": "..."}`。
+2. 宿主先查 `<DSH home>/ainews/<profile>/translations.json`（按标题归档，最多 400 条）。
+   命中就直接返回，不调用模型。
+3. 没命中才调一次模型：系统提示要求「只输出译文、不解释、不保留英文」，
+   `maxTokens: 220`，一条标题的典型花费在 **150–400 token**。
+4. 译文写回同一张卡片，标题下方多一行中文；同时落盘，下次打开画布免 token。
+5. 模型路径：插件配置 `translation.provider` / `translation.model` 优先；
+   没配就自动取宿主 `llm.listProviders()` 里第一个能列出模型的 provider。
+   没有可用模型时画布底部闪一行「翻译失败：no translation model is configured」，不白屏。
+
+并发点很多条时，同一标题只有一个在途请求（single-flight）；失败不写缓存，可以再点一次。

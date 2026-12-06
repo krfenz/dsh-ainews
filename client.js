@@ -39,6 +39,10 @@ window.__ModuleLoader__.load({
       sources: '{n} 源',
       tokens: '浏览 0 token',
       reopen: '刷新',
+      translate: '译',
+      translating: '翻译中…',
+      translated: '已译好',
+      translateFailed: '翻译失败',
     };
     const EN = {
       panel: 'AI Morning Tea',
@@ -58,6 +62,10 @@ window.__ModuleLoader__.load({
       sources: '{n} sources',
       tokens: '0 tokens to browse',
       reopen: 'Refresh',
+      translate: 'ZH',
+      translating: 'Translating…',
+      translated: 'Translated',
+      translateFailed: 'Translation failed',
     };
     const DICTIONARIES = { zh: ZH, en: EN };
     const FALLBACK = (typeof navigator !== 'undefined' && /^zh/i.test(String(navigator.language || ''))) ? ZH : EN;
@@ -110,6 +118,7 @@ window.__ModuleLoader__.load({
           source: typeof item.source === 'string' ? item.source : '',
           date: typeof item.date === 'string' ? item.date : '',
           keyword: typeof item.keyword === 'string' ? item.keyword : '',
+          zh: typeof item.zh === 'string' ? item.zh : '',
         }));
       const lesson = payload.lesson && typeof payload.lesson === 'object' ? {
         title: String(payload.lesson.title || ''),
@@ -150,12 +159,16 @@ window.__ModuleLoader__.load({
       for (let index = 0; index < count; index += 1) {
         const row = Math.floor(index / columns);
         const column = index % columns;
+        const x = margin + column * (cardW + gap);
+        const y = top + row * (cardH + gap);
         cards.push({
           index,
-          x: margin + column * (cardW + gap),
-          y: top + row * (cardH + gap),
+          x,
+          y,
           w: cardW,
           h: cardH,
+          // A 26×18 corner chip: click it to translate this headline only.
+          translate: { x: x + cardW - 32, y: y + 6, w: 26, h: 18 },
         });
       }
       return cards;
@@ -403,11 +416,35 @@ window.__ModuleLoader__.load({
 
       const pad = 12;
       const chipW = item.keyword ? Math.min(96, context.measureText(item.keyword).width + 84) : 0;
+      const translating = state.translating && state.translating[card.index] === true;
+      const hasZh = typeof item.zh === 'string' && item.zh.length > 0;
       context.font = '12.5px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
       context.fillStyle = INK.text;
-      const titleWidth = card.w - pad * 2 - (item.keyword ? 74 : 0);
-      wrapLines((text) => context.measureText(text).width, item.title, titleWidth, 2)
+      const titleWidth = card.w - pad * 2 - (item.keyword ? 74 : 34);
+      wrapLines((text) => context.measureText(text).width, item.title, titleWidth, hasZh ? 1 : 2)
         .forEach((line, index) => context.fillText(line, card.x + pad, card.y + 22 + index * 17));
+
+      if (hasZh) {
+        context.font = '11px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+        context.fillStyle = 'rgba(94,234,212,0.9)';
+        wrapLines((text) => context.measureText(text).width, item.zh, card.w - pad * 2, 1)
+          .forEach((line) => context.fillText(line, card.x + pad, card.y + 42));
+      } else {
+        // The explicit translate affordance: one click, one headline, one call.
+        const chip = card.translate;
+        const hot = state.hover === card.index && state.hoverZone === 'translate';
+        roundRect(context, chip.x, chip.y, chip.w, chip.h, 8);
+        context.fillStyle = hot ? 'rgba(94,234,212,0.26)' : 'rgba(255,255,255,0.06)';
+        context.fill();
+        context.strokeStyle = hot ? 'rgba(94,234,212,0.75)' : 'rgba(255,255,255,0.16)';
+        context.lineWidth = 1;
+        context.stroke();
+        context.font = '10.5px ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
+        context.fillStyle = hot ? INK.accent : 'rgba(157,184,196,0.9)';
+        context.textAlign = 'center';
+        context.fillText(translating ? '…' : say(t, 'translate'), chip.x + chip.w / 2, chip.y + 12.5);
+        context.textAlign = 'left';
+      }
 
       context.font = '10.5px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
       context.fillStyle = INK.dim;
@@ -556,7 +593,7 @@ window.__ModuleLoader__.load({
       const t = props.t;
       const hostRef = useRef(null);
       const canvasRef = useRef(null);
-      const stateRef = useRef({ report: null, error: '', hover: -1, answerOpen: false, flash: '', flashOk: true, lesson: null });
+      const stateRef = useRef({ report: null, error: '', hover: -1, hoverZone: '', answerOpen: false, flash: '', flashOk: true, lesson: null, translating: {} });
       const frameRef = useRef(0);
       const flashTimer = useRef(0);
       const clickTimer = useRef(0);
@@ -600,8 +637,10 @@ window.__ModuleLoader__.load({
         const state = stateRef.current;
         const regions = [];
         if (state.report) {
-          layoutNews(state.report.items.length, rect.width, rect.height)
-            .forEach((card) => regions.push({ ...card, kind: 'news' }));
+          const cards = layoutNews(state.report.items.length, rect.width, rect.height);
+          // The translate chip wins over the card body when both contain the point.
+          cards.forEach((card) => regions.push({ ...card.translate, kind: 'translate', index: card.index }));
+          cards.forEach((card) => regions.push({ ...card, kind: 'news', index: card.index }));
           regions.push({ ...layoutLesson(rect.width, rect.height), kind: 'lesson' });
         }
         return { hit: hitTest(regions, x, y), x, y };
@@ -610,19 +649,56 @@ window.__ModuleLoader__.load({
       const onMove = useCallback((event) => {
         const found = onPointer(event);
         const state = stateRef.current;
-        const hover = found && found.hit && found.hit.kind === 'news' ? found.hit.index : -1;
-        if (hover !== state.hover) {
+        const hit = found && found.hit;
+        const hover = hit && (hit.kind === 'news' || hit.kind === 'translate') ? hit.index : -1;
+        const zone = hit?.kind === 'translate' ? 'translate' : 'card';
+        if (hover !== state.hover || zone !== state.hoverZone) {
           state.hover = hover;
+          state.hoverZone = zone;
           const canvas = canvasRef.current;
-          if (canvas) canvas.style.cursor = hover >= 0 || (found && found.hit) ? 'pointer' : 'default';
+          if (canvas) canvas.style.cursor = hit ? 'pointer' : 'default';
           setRevision((value) => value + 1);
         }
       }, [onPointer]);
+
+      /** One headline, one call, cached on both ends. */
+      const translateItem = useCallback(async (index) => {
+        const state = stateRef.current;
+        const item = state.report?.items?.[index];
+        if (!item || item.zh) return;
+        if (state.translating[index] === true) return;
+        state.translating = { ...state.translating, [index]: true };
+        setRevision((value) => value + 1);
+        try {
+          const response = await fetch('/dsh-ainews/api/translate', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ title: item.title }),
+          });
+          const payload = await response.json().catch(() => null);
+          if (!response.ok || !payload || typeof payload.zh !== 'string') {
+            throw new Error((payload && payload.error) || `HTTP ${response.status}`);
+          }
+          state.report.items[index].zh = payload.zh;
+          flash(say(t, 'translated'), true);
+        } catch (error) {
+          flash(`${say(t, 'translateFailed')}：${error instanceof Error ? error.message : String(error)}`, false);
+        } finally {
+          const next = { ...stateRef.current.translating };
+          delete next[index];
+          stateRef.current.translating = next;
+          setRevision((value) => value + 1);
+        }
+      }, [flash, t]);
 
       const onClick = useCallback(async (event) => {
         const found = onPointer(event);
         if (!found || !found.hit) return;
         const state = stateRef.current;
+        if (found.hit.kind === 'translate') {
+          await translateItem(found.hit.index);
+          return;
+        }
         if (found.hit.kind === 'news') {
           const item = state.report.items[found.hit.index];
           if (!item) return;

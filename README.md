@@ -1,4 +1,4 @@
-# dsh-ainews · AI 早茶
+﻿# dsh-ainews · AI 早茶
 
 > 工作区里的一块 canvas：一只蓝色小肥鱼游动的水族箱。本周 AI 新闻像小纸船一样漂在水里，
 > **点一条就复制它的关键词**；沙上放着今天的一张 AI 基础卡，**单击看答案、双击换一张**。
@@ -15,6 +15,8 @@
 1. **新闻** —— 最近 7 天的 5 条 AI 新闻，按「来源权重 × 新鲜度 × 主题」排序，标出关键词、来源和日期。
    纸船卡片随水波轻轻浮动。**点任意一条即复制它的关键词**（没有命中词条时复制标题），
    小肥鱼吐一个泡泡、底部闪一行「已复制：Gemini」。
+   卡片右上角的「译」是唯一的模型入口：**点一下，这一条标题译成中文**，一次一条、缓存复用，
+   第二下不花 token。
 2. **知识** —— 40 张 AI 基础卡按日期轮换，画在沙上：卡名、一句话解释、一道自查题。
    **单击卡片看答案，双击换一张**（220ms 内不区分单击，双击不会误触答案）。
 3. **水族箱** —— 蓝色小肥鱼、水草、气泡、光柱都是本地 canvas 绘制，无图片、无外部字体。
@@ -29,6 +31,7 @@
 | 动作 | Token | 说明 |
 |---|---|---|
 | 打开画布 / 看新闻 / 换知识卡 / 复制关键词 | **0** | 本地计算 |
+| 点一条的「译」 | 一次模型调用（约 150–400 token） | 只译这一条，标题级小请求，译文落盘复用 |
 | 让智能体「把本周 AI 新闻讲给我听」 | ≈1.2k 输入 | 智能体读 `ainews_brief` 再总结 |
 | 「考考我今天学的」/ 追问讲解 | 按对话长度 | 智能体读卡片/小测再出题 |
 
@@ -43,6 +46,7 @@
 
 命令：`/ainews`、`/ainews learn [主题|random|topics]`、`/ainews quiz [n]`、`/ainews sources`。
 画布数据走本机只读路由 `GET /dsh-ainews/api/report`（带 `?next=1` 换卡），不经过模型。
+翻译走 `POST /dsh-ainews/api/translate`，只在点「译」时触发一次。
 
 ## 安装
 
@@ -60,7 +64,7 @@ cd plugins/fun/dsh-ainews
 node --test "tests/*.test.js"
 ```
 
-64 个测试：RSS 解析、排序去重、缓存降级、卡片机制、wire 契约、路由 JSON、画布几何与绘制管线、中文文案。
+74 个测试：RSS 解析、排序去重、缓存降级、卡片机制、wire 契约、路由 JSON、画布几何与绘制管线、翻译缓存与并发、中文文案。
 
 ## 关于
 
@@ -71,7 +75,8 @@ MIT。无账号、无网络上传、无遥测；只读公开 RSS，缓存落在 
 ## English
 
 A canvas area in the workspace: an aquarium with a chubby blue fish. This week's AI headlines
-float as paper boats — **click one to copy its keyword**; today's AI-basics card rests on the sand —
+float as paper boats — **click one to copy its keyword**, or click its **ZH** chip to translate just
+that headline (one cached model call); today's AI-basics card rests on the sand —
 **click to reveal the answer, double-click for the next one**. Opening the canvas, reading headlines
 and flipping cards cost **zero tokens**; tokens are only spent when you ask the agent to summarize
 or quiz you from `ainews_brief` / `ainews_learn`.

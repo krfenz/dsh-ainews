@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,13 +15,14 @@ function rssFor(title, { date = new Date(), summary = 'AI model news' } = {}) {
 }
 
 /** Fake host context that records tool/command/route registrations. */
-function fakeContext(home) {
+function fakeContext(home, { llm } = {}) {
   const tools = [];
   const commands = [];
   const routes = [];
   const ctx = {
     get(key) {
       if (key === 'profileContext') return { home, name: 'test' };
+      if (key === 'llm') return llm;
       return undefined;
     },
     provide() {},
@@ -43,7 +44,7 @@ function fakeContext(home) {
 }
 
 /** Drive a registered webServer route with a minimal request/response pair. */
-function callRoute(route, url = route.path, method = 'GET') {
+function callRoute(route, { url = route.path, method = 'GET', body = null } = {}) {
   return new Promise((resolve) => {
     const response = {
       statusCode: 200,
@@ -55,7 +56,21 @@ function callRoute(route, url = route.path, method = 'GET') {
         resolve({ status: this.statusCode, headers: this.headers, body: String(chunk || '') });
       },
     };
-    route.handler({ method, url }, response);
+    const handlers = {};
+    const request = {
+      method,
+      url,
+      on(event, handler) {
+        handlers[event] = handler;
+        return this;
+      },
+      destroy() {},
+    };
+    route.handler(request, response);
+    if (body !== null) {
+      if (handlers.data) handlers.data(Buffer.from(body, 'utf8'));
+      if (handlers.end) handlers.end();
+    }
   });
 }
 
@@ -257,7 +272,7 @@ test('registers the canvas report route and answers JSON', async () => {
     const restore = stubFetch({ huggingface: 'Hugging Face ships an open model' });
     try {
       const { routes } = fakeContext(home);
-      assert.equal(routes.length, 1);
+      assert.deepEqual(routes.map((route) => route.path).sort(), ['/dsh-ainews/api/report', '/dsh-ainews/api/translate']);
       assert.equal(routes[0].path, '/dsh-ainews/api/report');
       const response = await callRoute(routes[0]);
       assert.equal(response.status, 200);
@@ -280,8 +295,8 @@ test('the canvas route serves a different card when asked for the next one', asy
     const restore = stubFetch({ huggingface: 'Hugging Face ships an open model' });
     try {
       const { routes } = fakeContext(home);
-      const first = JSON.parse((await callRoute(routes[0], '/dsh-ainews/api/report')).body);
-      const next = JSON.parse((await callRoute(routes[0], '/dsh-ainews/api/report?next=1')).body);
+      const first = JSON.parse((await callRoute(routes[0], { url: '/dsh-ainews/api/report' })).body);
+      const next = JSON.parse((await callRoute(routes[0], { url: '/dsh-ainews/api/report?next=1' })).body);
       assert.ok(first.lesson && next.lesson);
       assert.notEqual(first.lesson.id, next.lesson.id);
     } finally {
@@ -293,8 +308,85 @@ test('the canvas route serves a different card when asked for the next one', asy
 test('the canvas route rejects non-GET requests', async () => {
   await withHome(async (home) => {
     const { routes } = fakeContext(home);
-    const response = await callRoute(routes[0], routes[0].path, 'POST');
+    const response = await callRoute(routes[0], { method: 'POST' });
     assert.equal(response.status, 405);
     assert.match(response.body, /method not allowed/);
+  });
+});
+
+/** Minimal `llm` service stand-in: one provider, one model, one text chunk. */
+function fakeLlm(text) {
+  const calls = [];
+  return {
+    calls,
+    listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }],
+    listModels: async () => [{ id: 'deepseek-chat' }],
+    stream(options) {
+      calls.push(options);
+      return (async function* chunks() {
+        yield { type: 'text-delta', text };
+      })();
+    },
+  };
+}
+
+test('the translate route answers one headline and caches the result', async () => {
+  await withHome(async (home) => {
+    const llm = fakeLlm('大模型发布新能力');
+    const { routes } = fakeContext(home, { llm });
+    const translate = routes.find((route) => route.path.endsWith('/api/translate'));
+    assert.ok(translate);
+    const first = await callRoute(translate, {
+      method: 'POST',
+      body: JSON.stringify({ title: 'OpenAI ships a reasoning model' }),
+    });
+    assert.equal(first.status, 200);
+    const payload = JSON.parse(first.body);
+    assert.equal(payload.ok, true);
+    assert.equal(payload.zh, '大模型发布新能力');
+    assert.equal(llm.calls.length, 1);
+    const second = await callRoute(translate, {
+      method: 'POST',
+      body: JSON.stringify({ title: 'OpenAI ships a reasoning model' }),
+    });
+    assert.equal(JSON.parse(second.body).cached, true);
+    assert.equal(llm.calls.length, 1, 'a cached headline must not call the model again');
+  });
+});
+
+test('the report route carries translations already cached on disk', async () => {
+  await withHome(async (home) => {
+    const restore = stubFetch({ huggingface: 'Hugging Face ships an open model' });
+    try {
+      const llm = fakeLlm('Hugging Face 开源新模型');
+      const { routes } = fakeContext(home, { llm });
+      const translate = routes.find((route) => route.path.endsWith('/api/translate'));
+      const reportRoute = routes.find((route) => route.path.endsWith('/api/report'));
+      await callRoute(translate, {
+        method: 'POST',
+        body: JSON.stringify({ title: 'Hugging Face ships an open model' }),
+      });
+      const report = JSON.parse((await callRoute(reportRoute)).body);
+      const carrier = report.items.find((item) => item.title === 'Hugging Face ships an open model');
+      assert.ok(carrier);
+      assert.equal(carrier.zh, 'Hugging Face 开源新模型');
+    } finally {
+      restore();
+    }
+  });
+});
+
+test('the translate route rejects GET and reports a missing model', async () => {
+  await withHome(async (home) => {
+    const { routes } = fakeContext(home);
+    const translate = routes.find((route) => route.path.endsWith('/api/translate'));
+    const wrongMethod = await callRoute(translate, { method: 'GET' });
+    assert.equal(wrongMethod.status, 405);
+    const noModel = await callRoute(translate, {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Any headline' }),
+    });
+    assert.equal(noModel.status, 502);
+    assert.match(JSON.parse(noModel.body).error, /no translation model/);
   });
 });

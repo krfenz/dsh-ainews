@@ -2,8 +2,9 @@
 // and the panel payload the composer-dock chip renders.
 //
 // Everything that reaches the panel is computed locally (RSS fetch + ranking +
-// card deck). The plug-in itself never calls a model; token cost only starts
-// when the agent is asked to read a digest and summarize it.
+// card deck). The plug-in calls a model in exactly one place: translating a
+// headline the reader explicitly clicked, cached per headline in
+// `translations.json`, so a second click costs nothing.
 
 import { collectNews, isAiRelated, SOURCES } from './lib/feed.js';
 import { rank } from './lib/rank.js';
@@ -18,6 +19,7 @@ import {
   topicName,
 } from './lib/cards.js';
 import { withKeywords } from './lib/keywords.js';
+import { createTranslator, translationKey } from './lib/translate.js';
 
 const DAY = 86_400_000;
 const DAY_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
@@ -44,6 +46,31 @@ function safeGet(ctx, key) {
   } catch {
     return undefined;
   }
+}
+
+/** Read a small JSON body; anything malformed or oversized resolves to null. */
+function readJsonBody(req, limit = 8 * 1024) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        resolve(null);
+        try { req.destroy(); } catch { /* already gone */ }
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on('error', () => resolve(null));
+  });
 }
 
 function resolveHome(ctx) {
@@ -344,7 +371,7 @@ function buildTools(ctx, service) {
  * today's card. The browser cannot run session commands, so the panel reads
  * this route instead.
  */
-async function buildReport(service, { days = 7, count = 5, now = Date.now(), nextCard = false } = {}) {
+async function buildReport(service, { days = 7, count = 5, now = Date.now(), nextCard = false, translations = {} } = {}) {
   const news = await service.refresh({ force: false });
   const pool = filterByTopic(news.items, '').filter((item) => isAiRelated(`${item.title} ${item.summary}`));
   const ranked = rank(pool, { days, count, now });
@@ -354,6 +381,7 @@ async function buildReport(service, { days = 7, count = 5, now = Date.now(), nex
     date: shortDate(item.date),
     keyword: item.keyword,
     why: item.why,
+    zh: translations[translationKey(item.title)] ?? '',
   }));
   const card = nextCard ? randomCard(CARDS, cardForDay(CARDS, now)?.id) : cardForDay(CARDS, now);
   return {
@@ -426,8 +454,16 @@ function buildCommand(service) {
 export const PLUGIN_NAME = 'dsh-ainews';
 export const WEEK_NAMES = DAY_NAMES;
 
-export function apply(ctx) {
+export function apply(ctx, config) {
   const service = createNewsService(ctx);
+  const translator = createTranslator({
+    llm: () => safeGet(ctx, 'llm'),
+    file: `${dataDirectory(ctx)}/translations.json`,
+    configured: {
+      provider: typeof config?.translation?.provider === 'string' ? config.translation.provider : '',
+      model: typeof config?.translation?.model === 'string' ? config.translation.model : '',
+    },
+  });
 
   ctx.inject(['tools'], (scope) => {
     for (const definition of buildTools(ctx, service)) {
@@ -458,7 +494,7 @@ export function apply(ctx) {
           try {
             const url = new URL(req.url || '/', 'http://localhost');
             const nextCard = url.searchParams.get('next') === '1';
-            const report = await buildReport(service, { nextCard });
+            const report = await buildReport(service, { nextCard, translations: translator.snapshot() });
             res.end(JSON.stringify(report));
           } catch (error) {
             res.statusCode = 503;
@@ -466,6 +502,40 @@ export function apply(ctx) {
           }
         },
       }), 'dsh-ainews: report route');
+
+      // One headline, one model call, only when the reader asks. The client
+      // caches the answer too, so this route mostly serves the persisted cache.
+      scope.effect(() => scope.webServer.register({
+        kind: 'exact',
+        path: `/${PLUGIN_NAME}/api/translate`,
+        async handler(req, res) {
+          res.setHeader('content-type', 'application/json; charset=utf-8');
+          res.setHeader('cache-control', 'no-store');
+          if (req.method !== 'POST') {
+            res.statusCode = 405;
+            res.end(JSON.stringify({ error: 'method not allowed' }));
+            return;
+          }
+          const body = await readJsonBody(req);
+          if (typeof body?.title !== 'string' || body.title.trim().length === 0) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: 'a title is required' }));
+            return;
+          }
+          try {
+            const result = await translator.translate(body.title);
+            if (typeof result.zh !== 'string') {
+              res.statusCode = 502;
+              res.end(JSON.stringify({ ok: false, error: result.error ?? 'translation failed' }));
+              return;
+            }
+            res.end(JSON.stringify({ ok: true, zh: result.zh, cached: result.cached === true }));
+          } catch (error) {
+            res.statusCode = 502;
+            res.end(JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+          }
+        },
+      }), 'dsh-ainews: translate route');
     });
   } catch {
     /* host without webServer: the canvas stays empty and shows its own hint */

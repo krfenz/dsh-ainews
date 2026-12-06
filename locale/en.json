@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AI 早茶 (AI Morning Tea)",
-    "description": "A canvas area in the workspace: an aquarium where a chubby blue fish swims, this week's AI headlines float as paper boats (click one to copy its keyword), and today's AI-basics card rests on the sand (click to reveal, double-click for the next). Browsing costs no tokens; no login, no telemetry.",
+    "description": "A canvas area in the workspace: an aquarium where a chubby blue fish swims, this week's AI headlines float as paper boats (click one to copy its keyword, click ZH to translate a headline on demand), and today's AI-basics card rests on the sand (click to reveal, double-click for the next). Browsing costs no tokens; one cached model call per translated headline; no login, no telemetry.",
     "detail": "docs/DETAIL.en.md"
   },
   "panel": "AI Morning Tea",
@@ -20,5 +20,9 @@
   "week": "Week {n}",
   "sources": "{n} sources",
   "tokens": "0 tokens to browse",
-  "reopen": "Refresh"
+  "reopen": "Refresh",
+  "translate": "ZH",
+  "translating": "Translating…",
+  "translated": "Translated",
+  "translateFailed": "Translation failed"
 }
