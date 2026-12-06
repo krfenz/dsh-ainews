@@ -598,6 +598,8 @@ window.__ModuleLoader__.load({
       const flashTimer = useRef(0);
       const clickTimer = useRef(0);
       const dprRef = useRef(1);
+      const tRef = useRef(t);
+      tRef.current = t;
       const [revision, setRevision] = useState(0);
 
       const load = useCallback(async (nextCard) => {
@@ -722,44 +724,54 @@ window.__ModuleLoader__.load({
         load(true);
       }, [onPointer, load]);
 
+      // Load once per mount. `revision` must NOT appear in this effect's deps:
+      // bumping it would re-run the loader, which bumps it again (flicker loop).
       useEffect(() => {
         load(false);
+      }, [load]);
+
+      useEffect(() => {
         const canvas = canvasRef.current;
         const host = hostRef.current;
         if (!canvas || !host) return undefined;
 
         const resize = () => {
           const ratio = Math.min(2, window.devicePixelRatio || 1);
-          const width = Math.max(320, host.clientWidth);
-          const height = Math.max(320, host.clientHeight);
+          const width = Math.max(280, Math.round(host.clientWidth) || 320);
+          const height = Math.max(240, Math.round(host.clientHeight) || 320);
           dprRef.current = ratio;
-          canvas.width = Math.round(width * ratio);
-          canvas.height = Math.round(height * ratio);
+          const pixelWidth = Math.round(width * ratio);
+          const pixelHeight = Math.round(height * ratio);
+          // Assigning canvas.width clears the bitmap, so only touch it when the
+          // measured size really changed. The painter reads size from the DOM.
+          if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+          if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
           canvas.style.width = `${width}px`;
           canvas.style.height = `${height}px`;
-          setRevision((value) => value + 1);
         };
         resize();
         const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
         if (observer) observer.observe(host);
 
-        const tick = (time) => {
+        if (!frameRef.current) {
+          const tick = (time) => {
+            frameRef.current = window.requestAnimationFrame(tick);
+            const context = canvas.getContext('2d');
+            if (!context) return;
+            context.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
+            paint(context, host.clientWidth, host.clientHeight, stateRef.current, time, tRef.current);
+          };
           frameRef.current = window.requestAnimationFrame(tick);
-          const context = canvas.getContext('2d');
-          if (!context) return;
-          context.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
-          paint(context, host.clientWidth, host.clientHeight, stateRef.current, time, t);
-        };
-        frameRef.current = window.requestAnimationFrame(tick);
+        }
+
         return () => {
           window.cancelAnimationFrame(frameRef.current);
+          frameRef.current = 0;
           window.clearTimeout(flashTimer.current);
           window.clearTimeout(clickTimer.current);
           if (observer) observer.disconnect();
         };
-        // revision changes only re-arm the loop inputs; painting reads refs
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [load, t, revision]);
+      }, []);
 
       return h('div', {
         ref: hostRef,
@@ -771,7 +783,7 @@ window.__ModuleLoader__.load({
           position: 'relative',
           width: '100%',
           height: '100%',
-          minHeight: '320px',
+          minHeight: '420px',
           overflow: 'hidden',
           background: INK.deep,
         },
