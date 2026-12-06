@@ -3,7 +3,7 @@
 > 输入栏里的两枚小胶囊：`新闻` 与 `知识`。新闻列表点一条就复制关键词；知识卡单击看答案、双击换一张。
 > 没有独立页面、没有按钮条、没有后台任务，**看新闻和翻卡片不花一个 token**。
 
-[English](#english) · [设计画布](docs/canvas.svg) · [详细说明](docs/DETAIL.zh.md)
+[English](#english) · [详细说明](docs/DETAIL.zh.md)
 
 ---
 

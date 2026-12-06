@@ -1,6 +1,6 @@
 {
   "name": "dsh-ainews",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": false,
   "type": "module",
   "description": "AI 早茶 · 输入栏里的两枚小胶囊：0 token 的本周 AI 新闻（点一条复制关键词）与每天一张 AI 基础卡（单击看答案、双击换一张）。English: two composer-dock chips — a 0-token weekly AI-news list whose headlines copy their keyword, and one AI-basics card a day with click-to-reveal answers.",
