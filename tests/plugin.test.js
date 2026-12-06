@@ -68,7 +68,7 @@ function stubFetch(titles) {
   };
 }
 
-test('/ainews renders the panel protocol with headlines, canvas, card and footer', async () => {
+test('/ainews prints the news payload with headline, keyword and source rows', async () => {
   await withHome(async (home) => {
     const restore = stubFetch({
       'huggingface.co': 'HF ships a new vision model',
@@ -82,13 +82,31 @@ test('/ainews renders the panel protocol with headlines, canvas, card and footer
       const result = await commands[0].handler({ rawInput: '' });
       assert.equal(result.kind, 'success');
       const text = result.text;
-      assert.match(text, /^早安\|AI 早茶 · 第 \d+ 周/m);
-      const hot = text.split('\n').filter((line) => line.startsWith('热榜|'));
-      assert.equal(hot.length, 5);
-      assert.ok(hot.some((line) => line.includes('OpenAI')));
-      assert.match(text, /^画布\|\d+(,\d+){6}\|一,二,三,四,五,六,日$/m);
-      assert.match(text, /^一学\|.+\|.+\|.+$/m);
-      assert.match(text, /^脚注\|抓取于 .+ · 5 源 · 0 token$/m);
+      assert.match(text, /^标题\|AI 新闻 · 第 \d+ 周\|\d+ 条 · 0 token$/m);
+      const rows = text.split('\n').filter((line) => line.startsWith('条目|'));
+      assert.equal(rows.length, 5);
+      for (const row of rows) {
+        assert.equal(row.split('|').length, 6, row);
+      }
+      assert.ok(rows.some((row) => row.includes('OpenAI')));
+      assert.ok(rows.some((row) => row.includes('Agent') || row.includes('OpenAI')));
+      assert.match(text, /^尾注\|抓取于 .+ · 5 源$/m);
+      assert.doesNotMatch(text, /画布\|/);
+    } finally {
+      restore();
+    }
+  });
+});
+
+test('/ainews news is the same zero-token panel path as the default command', async () => {
+  await withHome(async (home) => {
+    const restore = stubFetch({ 'openai.com': 'OpenAI ships a reasoning model' });
+    try {
+      const { commands } = fakeContext(home);
+      const result = await commands[0].handler({ rawInput: 'news' });
+      assert.equal(result.kind, 'success');
+      assert.match(result.text, /^标题\|AI 新闻/m);
+      assert.match(result.text, /^条目\|1\|OpenAI ships a reasoning model\|OpenAI\|/m);
     } finally {
       restore();
     }
@@ -147,7 +165,12 @@ test('/ainews learn and /ainews next return card payloads', async () => {
 
       const next = await commands[0].handler({ rawInput: 'next' });
       assert.equal(next.kind, 'success');
-      assert.match(next.text, /^一学\|[^|]+\|[^|]+\|[^|]+$/);
+      const fields = next.text.split('|');
+      assert.equal(fields.length, 6, next.text);
+      assert.equal(fields[0], '知识');
+      assert.ok(fields[1].length > 0);
+      assert.ok(fields[3].length > 0);
+      assert.ok(fields[4].length > 0);
 
       const topics = await commands[0].handler({ rawInput: 'learn topics' });
       assert.match(topics.text, /可选主题/);
@@ -168,9 +191,9 @@ test('offline mode degrades to a warning instead of throwing', async () => {
       const { commands } = fakeContext(home);
       const result = await commands[0].handler({ rawInput: '' });
       assert.equal(result.kind, 'success');
-      assert.match(result.text, /^警告\|/m);
+      assert.match(result.text, /^警示\|/m);
       assert.match(result.text, /离线缓存/);
-      assert.match(result.text, /热榜\|/);
+      assert.match(result.text, /^条目\|/m);
     } finally {
       globalThis.fetch = original;
     }

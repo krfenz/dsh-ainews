@@ -6,7 +6,7 @@
 // when the agent is asked to read a digest and summarize it.
 
 import { collectNews, isAiRelated, SOURCES } from './lib/feed.js';
-import { heatByDay, rank } from './lib/rank.js';
+import { rank } from './lib/rank.js';
 import { createFeedCache } from './lib/cache.js';
 import {
   CARDS,
@@ -17,6 +17,7 @@ import {
   randomCard,
   topicName,
 } from './lib/cards.js';
+import { withKeywords } from './lib/keywords.js';
 
 const DAY = 86_400_000;
 const DAY_NAMES = ['一', '二', '三', '四', '五', '六', '日'];
@@ -189,31 +190,47 @@ function briefLines(news, { days = 7, count = 5, topic = '', now = Date.now() } 
     lines.push(`${index + 1}. ${item.title}`);
     lines.push(`   ${item.sourceName} · ${shortDate(item.date)} · ${item.why}`);
   });
-  const footer = `数据抓取于 ${clock(news.fetchedAt)} · ${news.statuses.length} 源 · 本地计算 0 token`;
+  const footer = `数据抓取于 ${clock(news.fetchedAt)} · ${(news.statuses ?? []).length} 源 · 本地计算 0 token`;
   lines.push(footer);
   return { lines, ranked };
 }
 
-/** Structured payload consumed by the dock panel (one `key|value` line each). */
-function panelPayload(news, { days = 7, now = Date.now(), card = null } = {}) {
-  const { ranked } = briefLines(news, { days, count: 5, now });
-  const heat = heatByDay(ranked.length > 0 ? news.items : [], { now, days });
-  const today = card || cardForDay(CARDS, now);
-  const lines = [`早安|AI 早茶 · 第 ${weekNumber(now)} 周`];
-  for (const item of ranked.slice(0, 5)) {
-    lines.push(`热榜|${item.title}|${item.sourceName}|${shortDate(item.date)}`);
+/**
+ * Structured payload for the news chip (one `key|field|field` line each).
+ *
+ * The client splits on `|`; titles never contain a pipe because a headline
+ * with a pipe would be rejected by the source parser anyway.
+ */
+function newsPayload(news, { days = 7, count = 5, now = Date.now() } = {}) {
+  const { ranked } = briefLines(news, { days, count, now });
+  const items = withKeywords(ranked.slice(0, count));
+  const lines = [`标题|AI 新闻 · 第 ${weekNumber(now)} 周|${items.length} 条 · 0 token`];
+  if (items.length === 0) {
+    lines.push('条目|0|本周没有抓到新闻|看信源状态|—|—');
+  } else {
+    items.forEach((item, index) => {
+      lines.push(`条目|${index + 1}|${item.title}|${item.sourceName}|${shortDate(item.date)}|${item.keyword}`);
+    });
   }
-  if (ranked.length === 0) lines.push('热榜|本周没有抓到新闻，看看信源状态|—|—');
-  lines.push(`画布|${heat.join(',')}|${DAY_NAMES.slice(0, days).join(',')}`);
-  if (today) {
-    lines.push(`一学|${today.title.zh}|${today.one}|${today.q}`);
-  }
+  const statuses = Array.isArray(news.statuses) ? news.statuses : [];
+  const failures = Array.isArray(news.failures) ? news.failures : [];
   const offline = news.offline ? ' · 离线缓存' : '';
-  lines.push(`脚注|抓取于 ${clock(news.fetchedAt)} · ${news.statuses.filter((s) => !s.error).length} 源${offline} · 0 token`);
-  if (news.failures.length > 0) {
-    lines.push(`警告|${news.failures.map((failure) => `${failure.name}: ${failure.error}`).join('；')}`);
+  const okSources = statuses.filter((status) => !status.error).length;
+  lines.push(`尾注|抓取于 ${clock(news.fetchedAt)} · ${okSources} 源${offline}`);
+  if (failures.length > 0) {
+    lines.push(`警示|${failures.map((failure) => `${failure.name}: ${failure.error}`).join('；')}`);
   }
   return lines.join('\n');
+}
+
+/** Structured payload for the knowledge chip: one card, answer reveal client-side. */
+function learnPayload(card, { now = Date.now() } = {}) {
+  const today = card || cardForDay(CARDS, now);
+  if (!today) return '知识|今天没有卡片|—|—|—|—';
+  const label = topicName(today.topic, 'zh');
+  return [
+    `知识|${today.title.zh}|${today.one}|${today.q}|${today.a}|${label}`,
+  ].join('\n');
 }
 
 function sourcesText(news, now = Date.now()) {
@@ -354,12 +371,16 @@ function buildCommand(service) {
           const card = randomCard(CARDS, '');
           return { kind: 'success', text: cardText(card, { showAnswer: true }) };
         }
+        if (sub === 'news') {
+          const news = await service.refresh({ force: false });
+          return { kind: 'success', text: newsPayload(news, { now: Date.now() }) };
+        }
         if (sub === 'next') {
           const card = randomCard(CARDS, '');
-          return { kind: 'success', text: cardLines(card).join('\n') };
+          return { kind: 'success', text: learnPayload(card) };
         }
         const news = await service.refresh({ force: false });
-        return { kind: 'success', text: panelPayload(news, { now: Date.now() }) };
+        return { kind: 'success', text: newsPayload(news, { now: Date.now() }) };
       } catch (error) {
         return { kind: 'error', text: `AI 早茶出错了：${error instanceof Error ? error.message : String(error)}` };
       }
@@ -393,4 +414,4 @@ export function apply(ctx) {
   }
 }
 
-export { briefLines, panelPayload, sourcesText, quizText, learnText, weekNumber, parseCount };
+export { briefLines, newsPayload, learnPayload, sourcesText, quizText, learnText, weekNumber, parseCount };

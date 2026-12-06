@@ -1,137 +1,76 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="620" viewBox="0 0 900 620" font-family="Segoe UI, Microsoft YaHei, sans-serif">
-  <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/>
-    </marker>
-    <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M0 0 L10 5 L0 10 z" fill="#2563eb"/>
-    </marker>
-    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0f172a" flood-opacity="0.08"/>
-    </filter>
-  </defs>
-
-  <rect x="0" y="0" width="900" height="620" fill="#f6f7f9"/>
-
-  <!-- header -->
-  <text x="40" y="46" font-size="22" font-weight="700" fill="#0f172a">dsh-ainews · AI 早茶</text>
-  <text x="40" y="70" font-size="13" fill="#64748b">消遣型插件 · 用 token 换“本周 AI 前沿 + AI 基础一学” · 输入栏面板 + 一块小画布，无独立页面</text>
-  <g font-size="11" fill="#1d4ed8">
-    <rect x="640" y="32" width="76" height="22" rx="11" fill="#dbeafe"/><text x="654" y="47">零配置</text>
-    <rect x="722" y="32" width="76" height="22" rx="11" fill="#dbeafe"/><text x="736" y="47">免登录</text>
-    <rect x="804" y="32" width="60" height="22" rx="11" fill="#dbeafe"/><text x="818" y="47">可离线</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="620" viewBox="0 0 900 620" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+  <rect width="900" height="620" fill="#f8fafc"/>
+  <text x="40" y="46" font-size="24" font-weight="700" fill="#0f172a">dsh-ainews · AI 早茶</text>
+  <text x="40" y="74" font-size="13" fill="#475569">两枚小胶囊：新闻（点一条复制关键词）· 知识（单击看答案，双击换一张）</text>
+  <g font-size="11.5">
+    <rect x="620" y="26" width="86" height="22" rx="11" fill="#e0e7ff"/><text x="663" y="41" text-anchor="middle" fill="#3730a3">0 token 浏览</text>
+    <rect x="716" y="26" width="74" height="22" rx="11" fill="#dcfce7"/><text x="753" y="41" text-anchor="middle" fill="#166534">免登录</text>
+    <rect x="800" y="26" width="60" height="22" rx="11" fill="#fef3c7"/><text x="830" y="41" text-anchor="middle" fill="#92400e">可离线</text>
   </g>
 
-  <!-- ============ left: panel wireframe ============ -->
-  <text x="40" y="104" font-size="13" font-weight="600" fill="#334155">① 输入栏面板（dock · ainews.tea）</text>
-  <g filter="url(#soft)">
-    <rect x="40" y="116" width="380" height="404" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <!-- left: dock sketch -->
+  <text x="40" y="112" font-size="13" font-weight="600" fill="#334155">① 输入栏里只有两枚胶囊（conversation.composer.dock）</text>
+  <rect x="40" y="126" width="400" height="196" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="56" y="142" width="368" height="164" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-dasharray="4 3"/>
+  <text x="66" y="160" font-size="10.5" fill="#94a3b8">宿主输入框（真实布局在此，插件只占 dock 行）</text>
+  <rect x="66" y="178" width="88" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="110" y="193" text-anchor="middle" font-size="11" fill="#475569">新闻 ▾</text>
+  <rect x="162" y="178" width="88" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="206" y="193" text-anchor="middle" font-size="11" fill="#475569">知识 ▾</text>
+  <text x="264" y="193" font-size="10.5" fill="#94a3b8">ContextMeter · activity</text>
+  <text x="66" y="222" font-size="10.5" fill="#94a3b8">输入框继续往下……胶囊不换行、不遮挡输入区域</text>
+  <rect x="66" y="238" width="300" height="54" rx="6" fill="#eef2ff" stroke="#c7d2fe"/>
+  <text x="80" y="258" font-size="10.5" fill="#4338ca" font-weight="600">浮层向上弹（320px 封顶）</text>
+  <text x="80" y="276" font-size="10.5" fill="#64748b">贴住 dock 行，不盖输入框；点 × 关闭</text>
+  <text x="66" y="312" font-size="10.5" fill="#94a3b8">界面文字跟随 DSH 设置语言（t 座位），不看浏览器语言</text>
+
+  <!-- left bottom: news popover -->
+  <text x="40" y="356" font-size="13" font-weight="600" fill="#334155">② 新闻浮层：一行一条，点谁复制谁</text>
+  <rect x="40" y="370" width="400" height="146" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="56" y="392" font-size="11" font-weight="600" fill="#0f172a">AI 新闻 · 第 50 周</text>
+  <text x="360" y="392" font-size="10.5" fill="#94a3b8">5 条 · 0 token</text>
+  <g font-size="10.8">
+    <text x="56" y="414" fill="#334155">Joint statement from OpenAI and Anthropic…</text>
+    <text x="56" y="430" fill="#2563eb">OpenAI</text><text x="120" y="430" fill="#94a3b8">OpenAI · 12/5</text>
+    <rect x="40" y="436" width="400" height="1" fill="#f1f5f9"/>
+    <text x="56" y="452" fill="#334155">Gemini API gets mid-conversation instructions</text>
+    <text x="56" y="468" fill="#2563eb">Gemini</text><text x="120" y="468" fill="#94a3b8">Google AI · 12/3</text>
+    <rect x="40" y="474" width="400" height="1" fill="#f1f5f9"/>
+    <text x="56" y="490" fill="#334155">国内开源模型发布，推理成本再降</text>
+    <text x="56" y="506" fill="#2563eb">开源</text><text x="120" y="506" fill="#94a3b8">HF · 12/4</text>
+  </g>
+  <text x="56" y="520" font-size="10.5" fill="#15803d">✓ 已复制：Gemini</text>
+
+  <!-- right column: interactions -->
+  <text x="476" y="112" font-size="13" font-weight="600" fill="#334155">③ 知识浮层：一张卡，两种手势</text>
+  <rect x="476" y="126" width="384" height="150" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="492" y="148" font-size="10.5" fill="#94a3b8">基础概念</text>
+  <text x="492" y="170" font-size="13" font-weight="600" fill="#0f172a">注意力机制</text>
+  <text x="492" y="192" font-size="11" fill="#475569">给每个 token 一个「看谁」的权重，再按权重加权求和。</text>
+  <text x="492" y="214" font-size="11" fill="#64748b">问：为什么除以 √d_k？</text>
+  <text x="492" y="234" font-size="11" fill="#2563eb">答：把点积方差拉回 1，softmax 不至于饱和。</text>
+  <text x="492" y="262" font-size="10.5" fill="#94a3b8">单击看答案 · 双击换一张（220ms 定时器区分）</text>
+
+  <text x="476" y="306" font-size="13" font-weight="600" fill="#334155">④ 一次点击背后的链路（依旧 0 token）</text>
+  <g font-size="11" fill="#475569">
+    <rect x="476" y="320" width="384" height="34" rx="8" fill="#f1f5f9"/>
+    <text x="492" y="342">click → /ainews news → 本地缓存快照（30min）</text>
+    <rect x="476" y="362" width="384" height="34" rx="8" fill="#f1f5f9"/>
+    <text x="492" y="384">复制关键词：lib/keywords.js 正则命中；没命中就复制标题</text>
+    <rect x="476" y="404" width="384" height="34" rx="8" fill="#f1f5f9"/>
+    <text x="492" y="426">换卡：/ainews next → randomCard，答案随 payload 下发</text>
+    <rect x="476" y="446" width="384" height="34" rx="8" fill="#f1f5f9"/>
+    <text x="492" y="468">语言：locale 座位 t + locale.register('ainews', {zh,en})</text>
   </g>
 
-  <!-- host composer hint -->
-  <rect x="56" y="130" width="348" height="26" rx="13" fill="#f1f5f9"/>
-  <text x="68" y="147" font-size="10.5" fill="#94a3b8">宿主输入框（真实布局在此之上，本插件只占用 dock 行）</text>
-
-  <!-- chip row -->
-  <rect x="56" y="170" width="100" height="24" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
-  <text x="66" y="186" font-size="11.5" fill="#0f172a">☕ AI 早茶</text>
-  <text x="141" y="186" font-size="9" fill="#64748b">▾</text>
-  <rect x="164" y="170" width="96" height="24" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-dasharray="3 3"/>
-  <text x="178" y="186" font-size="10" fill="#94a3b8">ContextMeter</text>
-  <rect x="268" y="170" width="52" height="24" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-dasharray="3 3"/>
-  <text x="276" y="186" font-size="10" fill="#94a3b8">activity</text>
-
-  <!-- panel -->
-  <rect x="56" y="204" width="348" height="300" rx="9" fill="#ffffff" stroke="#e2e8f0"/>
-  <rect x="56" y="204" width="348" height="30" rx="9" fill="#eff6ff"/>
-  <rect x="56" y="226" width="348" height="8" fill="#eff6ff"/>
-  <text x="68" y="224" font-size="11.5" font-weight="600" fill="#1e3a8a">☕ AI 早茶 · 第 49 周</text>
-  <text x="330" y="224" font-size="9.5" fill="#64748b">×</text>
-
-  <!-- zone A: hot list -->
-  <text x="68" y="254" font-size="10.5" font-weight="600" fill="#334155">本周热榜（7 天窗口 · 按来源权重排序）</text>
-  <g font-size="10" fill="#475569">
-    <circle cx="70" cy="270" r="3" fill="#2563eb"/><text x="80" y="274">Gemini API 支持对话中途改指令</text><text x="300" y="274" fill="#94a3b8">Google · 12/3</text>
-    <circle cx="70" cy="288" r="3" fill="#2563eb"/><text x="80" y="292">OpenAI×Anthropic 联合声明：密码学弱点</text><text x="300" y="292" fill="#94a3b8">OpenAI · 12/5</text>
-    <circle cx="70" cy="306" r="3" fill="#2563eb"/><text x="80" y="310">Ash：面向边缘设备的 Physical AI 模型</text><text x="300" y="310" fill="#94a3b8">HF · 12/4</text>
+  <text x="476" y="512" font-size="13" font-weight="600" fill="#334155">⑤ 数据与失败</text>
+  <g font-size="11" fill="#64748b">
+    <text x="476" y="534">· 5 个公开 RSS，ETag/Last-Modified 缓存 48h；失败回退旧缓存并标注</text>
+    <text x="476" y="554">· 全源失败 → 浮层显示「离线缓存」，不白屏、不抛错</text>
+    <text x="476" y="574">· 数据目录 &lt;DSH home&gt;/ainews/&lt;profile&gt;/feeds/；无遥测、无上传</text>
   </g>
 
-  <!-- zone B: canvas heat strip -->
-  <rect x="68" y="324" width="324" height="62" rx="6" fill="#f8fafc" stroke="#eef2f7"/>
-  <text x="76" y="340" font-size="9.5" fill="#64748b">画布 · 7 日热度</text>
-  <g>
-    <rect x="80" y="356" width="30" height="18" rx="3" fill="#bfdbfe"/><text x="86" y="369" font-size="8.5" fill="#1e40af">一</text>
-    <rect x="118" y="356" width="30" height="18" rx="3" fill="#dbeafe" opacity="0.8"/><text x="124" y="369" font-size="8.5" fill="#1e40af">二</text>
-    <rect x="156" y="356" width="30" height="18" rx="3" fill="#93c5fd"/><text x="162" y="369" font-size="8.5" fill="#1e40af">三</text>
-    <rect x="194" y="356" width="30" height="18" rx="3" fill="#60a5fa"/><text x="200" y="369" font-size="8.5" fill="#1e40af">四</text>
-    <rect x="232" y="356" width="30" height="18" rx="3" fill="#3b82f6"/><text x="238" y="369" font-size="8.5" fill="#ffffff">五</text>
-    <rect x="270" y="356" width="30" height="18" rx="3" fill="#2563eb"/><text x="276" y="369" font-size="8.5" fill="#ffffff">六</text>
-    <rect x="308" y="356" width="30" height="18" rx="3" fill="#1d4ed8"/><text x="314" y="369" font-size="8.5" fill="#ffffff">日</text>
-  </g>
-  <text x="352" y="369" font-size="8.5" fill="#94a3b8">深浅=条数</text>
-
-  <!-- zone C: knowledge card -->
-  <rect x="68" y="396" width="324" height="66" rx="6" fill="#fffbeb" stroke="#fde68a"/>
-  <text x="76" y="412" font-size="10.5" font-weight="600" fill="#92400e">今日一学 · 注意力机制</text>
-  <text x="76" y="428" font-size="9.5" fill="#78350f">一句话：让每个 token 自己决定该看谁，而不是平均地看所有人。</text>
-  <text x="76" y="444" font-size="9.5" fill="#78350f">自查：Q、K、V 里，负责“被别人匹配”的是哪一个？</text>
-  <text x="330" y="452" font-size="8.5" fill="#b45309">换一张 · 0 token</text>
-
-  <!-- footer buttons -->
-  <g font-size="10">
-    <rect x="68" y="472" width="150" height="24" rx="12" fill="#2563eb"/>
-    <text x="80" y="488" fill="#ffffff">生成本周简报 ~1.2k tk</text>
-    <rect x="226" y="472" width="74" height="24" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
-    <text x="234" y="488" fill="#334155">本周回顾</text>
-    <rect x="308" y="472" width="84" height="24" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
-    <text x="318" y="488" fill="#334155">换一张 0 tk</text>
-  </g>
-
-  <!-- ============ right: data pipeline ============ -->
-  <text x="470" y="104" font-size="13" font-weight="600" fill="#334155">② 数据通路：抓取 → 排序 → 面板（纯本地计算，不花 token）</text>
-
-  <rect x="470" y="118" width="390" height="86" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
-  <text x="482" y="136" font-size="10.5" font-weight="600" fill="#334155">信源（RSS，公开只读，全部实测可达）</text>
-  <g font-size="9.5" fill="#475569">
-    <text x="482" y="154">· Hugging Face Blog · OpenAI News · Google AI Blog</text>
-    <text x="482" y="170">· MIT Technology Review · Hacker News frontpage</text>
-    <text x="482" y="186" fill="#94a3b8">扩展位：Anthropic / DeepMind（需自建解析，默认关）</text>
-  </g>
-
-  <line x1="665" y1="204" x2="665" y2="226" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <rect x="470" y="228" width="390" height="46" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
-  <text x="482" y="248" font-size="10.5" fill="#334155">抓取 + 解析：RSS 2.0 / Atom 混排，容错正则解析（0 token）</text>
-  <text x="482" y="264" font-size="9" fill="#94a3b8">超时 4s/源；单源失败不影响整体；UA 标注 dsh-ainews</text>
-
-  <line x1="665" y1="274" x2="665" y2="296" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <rect x="470" y="298" width="390" height="46" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
-  <text x="482" y="318" font-size="10.5" fill="#334155">缓存与降级：&lt;home&gt;/ainews/&lt;profile&gt;/feeds/*.json，TTL 48h</text>
-  <text x="482" y="334" font-size="9" fill="#94a3b8">断网/全源失败 → 显示缓存 + “离线 · 缓存于 12/4 15:30”</text>
-
-  <line x1="665" y1="344" x2="665" y2="366" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <rect x="470" y="368" width="390" height="46" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
-  <text x="482" y="388" font-size="10.5" fill="#334155">排序：7 天窗口 × 来源权重 × 关键词 × 新鲜度衰减</text>
-  <text x="482" y="404" font-size="9" fill="#94a3b8">去重（标题归一化）→ Top N；排序完全可解释，测试可断言</text>
-
-  <line x1="665" y1="414" x2="665" y2="436" stroke="#94a3b8" stroke-width="1.4" marker-end="url(#arrow)"/>
-  <rect x="470" y="438" width="390" height="40" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
-  <text x="482" y="462" font-size="10.5" fill="#1e40af">面板（dock）· 热榜 / 热度画布 / 知识卡 · 0 token</text>
-
-  <!-- expensive branch -->
-  <text x="470" y="506" font-size="13" font-weight="600" fill="#334155">③ 唯一花 token 的一步：生成简报 / 问答（先估价，点了才跑）</text>
-  <rect x="470" y="518" width="390" height="46" rx="8" fill="#fef2f2" stroke="#fecaca"/>
-  <text x="482" y="537" font-size="10.5" fill="#991b1b">面板显示 “≈1.2k token（5 条标题+摘要 ≈800 字）”，确认后调宿主 LLM</text>
-  <text x="482" y="553" font-size="9" fill="#b91c1c">输出：5 条要点 + 1 条趋势判断；结果写回面板并可复制进会话</text>
-
-  <!-- bottom strip -->
-  <g font-size="9.5" fill="#475569">
-    <rect x="40" y="540" width="410" height="60" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
-    <text x="52" y="558" font-size="10.5" font-weight="600" fill="#334155">Token 账本（用户可预期）</text>
-    <text x="52" y="574">抓取 / 排序 / 翻卡 / 换一张 = 0　·　生成简报 ≈1.2k　·　追问学习按对话长度计</text>
-    <text x="52" y="590" fill="#94a3b8">面板上先显示估价，用户不点就不产生费用</text>
-  </g>
-  <g font-size="9.5" fill="#475569">
-    <rect x="470" y="574" width="390" height="26" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
-    <text x="482" y="591">失败模式：RSS 改版 / 断网 / 无 LLM · 都有降级路径，面板不会白屏</text>
-  </g>
+  <!-- footer chip -->
+  <rect x="40" y="574" width="240" height="26" rx="13" fill="#0f172a"/>
+  <text x="56" y="592" font-size="11" fill="#e2e8f0">两个插件 · 各自独立 · 可单独卸载</text>
 </svg>

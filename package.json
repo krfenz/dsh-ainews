@@ -1,9 +1,9 @@
 {
   "name": "dsh-ainews",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": false,
   "type": "module",
-  "description": "AI 早茶 · 输入栏里的本周 AI 前沿与每天一学 AI 基础（AI news digest and daily AI basics, one dock panel). English: a leisure plugin that fetches this week's AI news from public RSS feeds and shows one AI-basics card per day, all without page or token cost until you ask the agent to summarize.",
+  "description": "AI 早茶 · 输入栏里的两枚小胶囊：0 token 的本周 AI 新闻（点一条复制关键词）与每天一张 AI 基础卡（单击看答案、双击换一张）。English: two composer-dock chips — a 0-token weekly AI-news list whose headlines copy their keyword, and one AI-basics card a day with click-to-reveal answers.",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
