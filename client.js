@@ -1,466 +1,748 @@
-// dsh-ainews browser half: two tiny chips in the composer dock.
-//
-//   📰 新闻 — a popover list; clicking a headline copies its keyword.
-//   📚 知识 — one card; single click reveals the answer, double click swaps card.
-//
-// Discipline (same as the other plugins in this workspace): no `document.*`, no
-// portals, no fixed layers, no factory side effects, every colour from a
-// `--dsw-alias-*` token, and all UI text through the host locale seat so the
-// panel follows the DSH language setting instead of the browser's.
-
-/* eslint-disable no-undef */
-
+/**
+ * dsh-ainews · AI 早茶 — canvas view.
+ *
+ * One full-area canvas panel, launched from the sidebar rail (the same
+ * `sidebar.panellist` + `main` pair the infinite-canvas plugin uses). It is not
+ * a dock chip and it never appends to `document.body`: the panel owns a single
+ * <canvas> and paints an aquarium where this week's headlines float as paper
+ * boats and the day's AI-basics card sits on the sand.
+ *
+ *   · click a headline  → copy its keyword (the mascot blows a bubble)
+ *   · click the card    → reveal the answer
+ *   · double-click card → next card
+ *
+ * Data comes from the host route `/dsh-ainews/api/report` because a full-area
+ * panel has no session to run a command in.
+ */
 window.__ModuleLoader__.load({
   id: 'dsh-ainews',
   factory(require) {
-    const React = require('react')
-    const h = React.createElement
+    const React = require('react');
+    const h = React.createElement;
+    const { useCallback, useEffect, useRef, useState } = React;
 
     const ZH = {
-      newsChip: '新闻',
-      newsChipHint: '本周 AI 新闻',
-      newsTitle: 'AI 新闻',
-      newsEmpty: '本周没有抓到新闻',
-      newsHint: '点一条复制关键词',
-      copied: '已复制：',
+      panel: 'AI 早茶',
+      title: 'AI 早茶',
+      hintCopy: '点一条标题：复制它的关键词',
+      hintCard: '单击卡片看答案 · 双击换一张',
+      lesson: '今日一学',
+      question: '自查',
+      answer: '答案',
+      loading: '正在打捞本周的新闻…',
+      empty: '这周还没捞到新闻',
+      error: '抓取失败',
+      offline: '离线缓存',
+      copied: '已复制',
       copyFailed: '复制失败',
-      learnChip: '知识',
-      learnChipHint: '每天一学',
-      learnTitle: '今日一学',
-      learnHint: '单击看答案 · 双击换一张',
-      question: '问：',
-      answer: '答：',
-      loading: '加载中…',
-      error: '出错了',
-      noRemote: '会话命令不可用',
-      close: '关闭',
-    }
-
+      week: '第 {n} 周',
+      sources: '{n} 源',
+      tokens: '浏览 0 token',
+      reopen: '刷新',
+    };
     const EN = {
-      newsChip: 'News',
-      newsChipHint: "This week's AI news",
-      newsTitle: 'AI news',
-      newsEmpty: 'No headlines this week',
-      newsHint: 'Click a headline to copy its keyword',
-      copied: 'Copied: ',
+      panel: 'AI Morning Tea',
+      title: 'AI Morning Tea',
+      hintCopy: 'Click a headline to copy its keyword',
+      hintCard: 'Click the card for the answer · double-click for the next one',
+      lesson: "Today's card",
+      question: 'Check',
+      answer: 'Answer',
+      loading: 'Dredging this week’s news…',
+      empty: 'No headlines this week yet',
+      error: 'Fetch failed',
+      offline: 'offline cache',
+      copied: 'Copied',
       copyFailed: 'Copy failed',
-      learnChip: 'Learn',
-      learnChipHint: 'One card a day',
-      learnTitle: 'Today',
-      learnHint: 'Click to see the answer · double-click for another card',
-      question: 'Q: ',
-      answer: 'A: ',
-      loading: 'Loading…',
-      error: 'Something went wrong',
-      noRemote: 'Session commands are unavailable',
-      close: 'Close',
+      week: 'Week {n}',
+      sources: '{n} sources',
+      tokens: '0 tokens to browse',
+      reopen: 'Refresh',
+    };
+    const DICTIONARIES = { zh: ZH, en: EN };
+    const FALLBACK = (typeof navigator !== 'undefined' && /^zh/i.test(String(navigator.language || ''))) ? ZH : EN;
+
+    /** Translate with a fallback to the built-in copy; never returns a raw key. */
+    function say(t, key, vars) {
+      let text = '';
+      if (typeof t === 'function') {
+        try {
+          text = t(key, vars);
+        } catch {
+          text = '';
+        }
+      }
+      if (typeof text !== 'string' || text === '' || text === key) {
+        text = FALLBACK[key] !== undefined ? FALLBACK[key] : key;
+      }
+      if (vars && typeof vars === 'object') {
+        for (const [name, value] of Object.entries(vars)) {
+          text = text.replace(`{${name}}`, String(value));
+        }
+      }
+      return text;
     }
 
-    /** Dictionaries handed to the host locale service; keys live under `ainews`. */
-    const DICTIONARIES = { en: EN, zh: ZH }
-
-    /** Spoken-language fallback for the first paint before the seat arrives. */
-    const FALLBACK = (() => {
-      try {
-        if (typeof navigator === 'object' && navigator && typeof navigator.language === 'string') {
-          return /^zh/i.test(navigator.language) ? ZH : EN
-        }
-      } catch {
-        /* ignore */
-      }
-      return EN
-    })()
-
-    /** Read a key through the locale seat, falling back to our own dictionary. */
-    function say(t, key) {
-      try {
-        if (typeof t === 'function') {
-          const value = t(key)
-          if (typeof value === 'string' && value !== '' && value !== key) return value
-        }
-      } catch {
-        /* a broken translator must not break the panel */
-      }
-      return FALLBACK[key] || key
-    }
-
-    /** Copy through the async clipboard; resolve `true` only on success. */
     async function copyText(text) {
+      const value = String(text || '');
+      if (value === '') return false;
       try {
-        if (typeof navigator !== 'undefined' && navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          await navigator.clipboard.writeText(text)
-          return true
+        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+          await navigator.clipboard.writeText(value);
+          return true;
         }
       } catch {
-        /* fall through: not every surface grants clipboard access */
+        /* fall through */
       }
-      return false
+      return false;
+    }
+
+    /** Accept the host report and drop anything the painter cannot use. */
+    function parseReport(payload) {
+      if (!payload || typeof payload !== 'object') return null;
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      const clean = items
+        .filter((item) => item && typeof item.title === 'string' && item.title !== '')
+        .slice(0, 5)
+        .map((item, index) => ({
+          index,
+          title: item.title,
+          source: typeof item.source === 'string' ? item.source : '',
+          date: typeof item.date === 'string' ? item.date : '',
+          keyword: typeof item.keyword === 'string' ? item.keyword : '',
+        }));
+      const lesson = payload.lesson && typeof payload.lesson === 'object' ? {
+        title: String(payload.lesson.title || ''),
+        one: String(payload.lesson.one || ''),
+        q: String(payload.lesson.q || ''),
+        a: String(payload.lesson.a || ''),
+        topic: String(payload.lesson.topic || ''),
+      } : null;
+      return {
+        week: Number(payload.week) || 0,
+        items: clean,
+        lesson,
+        offline: payload.offline === true,
+        failures: Array.isArray(payload.failures) ? payload.failures : [],
+      };
+    }
+
+    // ---------------------------------------------------------------- geometry
+
+    function clamp(value, low, high) {
+      return Math.min(high, Math.max(low, value));
     }
 
     /**
-     * Parse the news payload the host half prints:
-     *   标题|<title>|<meta>
-     *   条目|<n>|<headline>|<source>|<date>|<keyword>
-     *   尾注|<status>
-     *   警示|<text>
+     * News cards: a 2-column grid that leaves the header and the lesson strip
+     * alone. Pure numbers, so the layout is unit-testable without a canvas.
      */
-    function parseNews(text) {
-      const news = { title: '', meta: '', items: [], foot: '', warning: '' }
-      for (const raw of String(text || '').split('\n')) {
-        const line = raw.trim()
-        if (line === '') continue
-        const parts = line.split('|')
-        const key = parts[0]
-        if (key === '标题') {
-          news.title = parts[1] || ''
-          news.meta = parts[2] || ''
-        } else if (key === '条目') {
-          news.items.push({
-            n: parts[1] || '',
-            title: parts[2] || '',
-            source: parts[3] || '',
-            date: parts[4] || '',
-            keyword: parts[5] || '',
-          })
-        } else if (key === '尾注') {
-          news.foot = parts[1] || ''
-        } else if (key === '警示') {
-          news.warning = parts.slice(1).join('|')
-        } else if (key === '早安') {
-          /* 1.0 payload header; keep reading so an old host still renders. */
-          news.title = news.title || (parts[1] || '')
-        } else if (key === '热榜') {
-          /* 1.0 payload rows: 热榜|<title>|<source>|<date>. */
-          news.items.push({
-            n: String(news.items.length + 1),
-            title: parts[1] || '',
-            source: parts[2] || '',
-            date: parts[3] || '',
-            keyword: '',
-          })
+    function layoutNews(count, width, height) {
+      const margin = 24;
+      const top = 84;
+      const bottom = height - 190;
+      const gap = 12;
+      const columns = width >= 720 ? 2 : 1;
+      const rows = Math.max(1, Math.ceil(count / columns));
+      const cardW = (width - margin * 2 - gap * (columns - 1)) / columns;
+      const cardH = Math.min(78, Math.max(56, (bottom - top - gap * (rows - 1)) / rows));
+      const cards = [];
+      for (let index = 0; index < count; index += 1) {
+        const row = Math.floor(index / columns);
+        const column = index % columns;
+        cards.push({
+          index,
+          x: margin + column * (cardW + gap),
+          y: top + row * (cardH + gap),
+          w: cardW,
+          h: cardH,
+        });
+      }
+      return cards;
+    }
+
+    /** The lesson strip sits above the footer hint. */
+    function layoutLesson(width, height) {
+      const margin = 24;
+      return { x: margin, y: height - 168, w: width - margin * 2, h: 132 };
+    }
+
+    function hitTest(regions, x, y) {
+      for (const region of regions) {
+        if (x >= region.x && x <= region.x + region.w && y >= region.y && y <= region.y + region.h) {
+          return region;
         }
       }
-      return news
+      return null;
     }
 
-    /** Parse the knowledge payload: 知识|<title>|<one>|<q>|<a>|<topic>. */
-    function parseLearn(text) {
-      for (const raw of String(text || '').split('\n')) {
-        const parts = raw.trim().split('|')
-        if (parts[0] === '知识') {
-          return { title: parts[1] || '', one: parts[2] || '', q: parts[3] || '', a: parts[4] || '', topic: parts[5] || '' }
-        }
-        if (parts[0] === '一学') {
-          /* 1.0 payload: 一学|<title>|<one>|<question>; the answer did not exist. */
-          return { title: parts[1] || '', one: parts[2] || '', q: parts[3] || '', a: '', topic: '' }
-        }
-      }
-      return null
-    }
-
-    const STYLE = `
-.ainews-wrap { position: relative; display: inline-flex; align-items: center; }
-.ainews-chip {
-  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
-  border: 1px solid var(--dsw-alias-border-l1, rgba(0,0,0,.12));
-  border-radius: 999px; background: transparent; color: var(--dsw-alias-label-tertiary, #6b7280);
-  font: inherit; font-size: 11.5px; line-height: 1; cursor: pointer;
-}
-.ainews-chip:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.05)); color: var(--dsw-alias-label-primary, #111827); }
-.ainews-chip[aria-expanded='true'] { color: var(--dsw-alias-label-primary, #111827); border-color: var(--dsw-alias-border-l2, rgba(0,0,0,.24)); }
-.ainews-pop {
-  position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 60;
-  width: min(320px, 78vw); max-height: min(46vh, 360px); overflow: auto;
-  box-sizing: border-box; padding: 6px;
-  border: 1px solid var(--dsw-alias-border-l1, rgba(0,0,0,.12)); border-radius: 8px;
-  background: var(--dsw-alias-card-fill, #fff); color: var(--dsw-alias-label-primary, #111827);
-  font-size: 12px; line-height: 1.45; text-align: left;
-}
-.ainews-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px 6px; }
-.ainews-head strong { font-size: 12px; font-weight: 600; flex: 1 1 auto; }
-.ainews-head em { font-style: normal; color: var(--dsw-alias-label-tertiary, #6b7280); font-size: 10.5px; }
-.ainews-x {
-  border: 0; background: transparent; color: var(--dsw-alias-label-tertiary, #6b7280);
-  font-size: 13px; line-height: 1; cursor: pointer; padding: 0 4px;
-}
-.ainews-x:hover { color: var(--dsw-alias-label-primary, #111827); }
-.ainews-row {
-  display: block; width: 100%; box-sizing: border-box; text-align: left; cursor: pointer;
-  padding: 4px 6px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit;
-}
-.ainews-row:hover, .ainews-row:focus-visible { background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.05)); outline: none; }
-.ainews-row-title { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ainews-row-meta { display: block; font-size: 10.5px; color: var(--dsw-alias-label-tertiary, #6b7280); }
-.ainews-row-meta b { font-weight: 500; color: var(--dsw-alias-state-business-primary, #2563eb); }
-.ainews-foot { padding: 6px 4px 2px; font-size: 10.5px; color: var(--dsw-alias-label-tertiary, #6b7280); }
-.ainews-foot b { font-weight: 500; color: var(--dsw-alias-state-success-primary, #15803d); }
-.ainews-warn { padding: 2px 4px; font-size: 10.5px; color: var(--dsw-alias-state-warn-primary, #b45309); }
-.ainews-card { padding: 2px 4px 4px; cursor: pointer; user-select: none; }
-.ainews-topic { font-size: 10.5px; color: var(--dsw-alias-label-tertiary, #6b7280); }
-.ainews-card-title { margin: 1px 0 3px; font-size: 12.5px; font-weight: 600; }
-.ainews-one { font-size: 12px; }
-.ainews-q { margin-top: 6px; font-size: 11.5px; color: var(--dsw-alias-label-secondary, #4b5563); }
-.ainews-a { margin-top: 2px; font-size: 11.5px; color: var(--dsw-alias-state-business-primary, #2563eb); }
-.ainews-hint { padding: 2px 4px; font-size: 10.5px; color: var(--dsw-alias-label-tertiary, #6b7280); }
-.ainews-busy { padding: 8px 6px; color: var(--dsw-alias-label-tertiary, #6b7280); }
-`
-
-    /** Shared chip + popover shell. */
-    function shell(t, { chip, hint, expanded, onToggle, onClose, children }) {
-      return h('div', { className: 'ainews-wrap' }, [
-        h(
-          'button',
-          {
-            key: 'chip',
-            type: 'button',
-            className: 'ainews-chip',
-            title: hint,
-            'aria-expanded': expanded,
-            onMouseDown: (event) => event.preventDefault(),
-            onClick: onToggle,
-          },
-          [h('span', { key: 'label' }, chip), h('span', { key: 'caret', style: { opacity: 0.6 } }, '▾')],
-        ),
-        expanded
-          ? h(
-              'div',
-              { key: 'pop', className: 'ainews-pop', role: 'dialog', 'aria-label': chip },
-              [
-                h('div', { key: 'head', className: 'ainews-head' }, [
-                  h('strong', { key: 'title' }, hint),
-                  h('button', { key: 'x', type: 'button', className: 'ainews-x', title: say(t, 'close'), onClick: onClose }, '×'),
-                ]),
-                ...children,
-              ],
-            )
-          : null,
-      ])
-    }
-
-    function makeNews(runCommand) {
-      return function NewsDock({ sessionId, t }) {
-        const [open, setOpen] = React.useState(false)
-        const [state, setState] = React.useState({ items: [], meta: '', foot: '', warning: '', error: '' })
-        const [flash, setFlash] = React.useState('')
-        const busy = React.useRef(false)
-        const timer = React.useRef(null)
-
-        const load = React.useCallback(async () => {
-          if (busy.current) return
-          busy.current = true
-          const outcome = await runCommand(sessionId, '/ainews news')
-          busy.current = false
-          if (outcome && outcome.ok === false) {
-            setState({ items: [], meta: '', foot: '', warning: '', error: outcome.error?.message || say(t, 'error') })
-            return
+    /** Wrap text with a measuring function, adding an ellipsis on the last line. */
+    function wrapLines(measure, text, maxWidth, maxLines) {
+      const source = String(text || '').trim();
+      if (source === '') return [];
+      const lines = [];
+      let line = '';
+      for (const char of source) {
+        const next = line + char;
+        if (line !== '' && measure(next) > maxWidth) {
+          lines.push(line);
+          line = char;
+          if (lines.length === maxLines) {
+            const last = lines[maxLines - 1];
+            let trimmed = last;
+            while (trimmed.length > 1 && measure(`${trimmed}…`) > maxWidth) trimmed = trimmed.slice(0, -1);
+            lines[maxLines - 1] = `${trimmed}…`;
+            return lines;
           }
-          const parsed = parseNews(outcome?.value?.result?.text ?? outcome?.value?.text ?? '')
-          setState({ ...parsed, error: '' })
-        }, [sessionId, t])
-
-        React.useEffect(() => () => {
-          if (timer.current !== null) clearTimeout(timer.current)
-        }, [])
-
-        const toggle = () => {
-          const next = !open
-          setOpen(next)
-          setFlash('')
-          if (next) void load()
-        }
-
-        const clickItem = async (item) => {
-          const ok = await copyText(item.keyword || item.title)
-          setFlash(ok ? `${say(t, 'copied')}${item.keyword || item.title}` : say(t, 'copyFailed'))
-          if (timer.current !== null) clearTimeout(timer.current)
-          timer.current = setTimeout(() => setFlash(''), 1600)
-        }
-
-        const children = []
-        if (state.error !== '') {
-          children.push(h('div', { key: 'err', className: 'ainews-warn' }, state.error))
-        } else if (state.items.length === 0) {
-          children.push(h('div', { key: 'empty', className: 'ainews-foot' }, say(t, 'newsEmpty')))
         } else {
-          state.items.forEach((item) => {
-            children.push(
-              h('button', { key: `row-${item.n}`, type: 'button', className: 'ainews-row', onClick: () => void clickItem(item) }, [
-                h('span', { key: 'title', className: 'ainews-row-title' }, item.title),
-                h('span', { key: 'meta', className: 'ainews-row-meta' }, [
-                  h('b', { key: 'kw' }, `${item.keyword}  `),
-                  `${item.source} · ${item.date}`,
-                ]),
-              ]),
-            )
-          })
+          line = next;
         }
-        children.push(
-          h('div', { key: 'foot', className: 'ainews-foot' }, [
-            h('b', { key: 'flash' }, flash !== '' ? `${flash}  ` : ''),
-            state.meta !== '' ? `${state.meta}` : '',
-          ]),
-        )
-        if (flash === '') children.push(h('div', { key: 'hint', className: 'ainews-hint' }, say(t, 'newsHint')))
-        if (state.warning !== '') children.push(h('div', { key: 'warn', className: 'ainews-warn' }, state.warning))
-
-        return shell(t, {
-          chip: say(t, 'newsChip'),
-          hint: say(t, 'newsChipHint'),
-          expanded: open,
-          onToggle: toggle,
-          onClose: () => setOpen(false),
-          children,
-        })
       }
+      if (line !== '') lines.push(line);
+      return lines.slice(0, maxLines);
     }
 
-    function makeLearn(runCommand) {
-      return function LearnDock({ sessionId, t }) {
-        const [open, setOpen] = React.useState(false)
-        const [card, setCard] = React.useState(null)
-        const [error, setError] = React.useState('')
-        const [revealed, setRevealed] = React.useState(false)
-        const clickTimer = React.useRef(null)
-
-        const load = React.useCallback(async () => {
-          const outcome = await runCommand(sessionId, '/ainews learn')
-          if (outcome && outcome.ok === false) {
-            setError(outcome.error?.message || say(t, 'error'))
-            setCard(null)
-            return
-          }
-          const parsed = parseLearn(outcome?.value?.result?.text ?? outcome?.value?.text ?? '')
-          setCard(parsed)
-          setError(parsed === null ? say(t, 'learnEmpty') : '')
-          setRevealed(false)
-        }, [sessionId, t])
-
-        React.useEffect(() => () => {
-          if (clickTimer.current !== null) clearTimeout(clickTimer.current)
-        }, [])
-
-        const toggle = () => {
-          const next = !open
-          setOpen(next)
-          if (next) void load()
-        }
-
-        React.useEffect(() => {
-          if (open && card === null && error === '') void load()
-        }, [open, card, error, load])
-
-        const onClick = () => {
-          if (clickTimer.current !== null) clearTimeout(clickTimer.current)
-          clickTimer.current = setTimeout(() => {
-            clickTimer.current = null
-            setRevealed((value) => !value)
-          }, 220)
-        }
-
-        const onDoubleClick = () => {
-          if (clickTimer.current !== null) {
-            clearTimeout(clickTimer.current)
-            clickTimer.current = null
-          }
-          void (async () => {
-            const outcome = await runCommand(sessionId, '/ainews next')
-            const parsed = parseLearn(outcome?.value?.result?.text ?? outcome?.value?.text ?? '')
-            if (parsed !== null) {
-              setCard(parsed)
-              setRevealed(false)
-              setError('')
-            }
-          })()
-        }
-
-        const children = []
-        if (error !== '') {
-          children.push(h('div', { key: 'err', className: 'ainews-warn' }, error))
-        } else if (card === null) {
-          children.push(h('div', { key: 'busy', className: 'ainews-busy' }, say(t, 'loading')))
-        } else {
-          const body = [
-            h('div', { key: 'topic', className: 'ainews-topic' }, card.topic),
-            h('div', { key: 'title', className: 'ainews-card-title' }, card.title),
-            h('div', { key: 'one', className: 'ainews-one' }, card.one),
-            h('div', { key: 'q', className: 'ainews-q' }, `${say(t, 'question')}${card.q}`),
-          ]
-          if (revealed && card.a !== '') body.push(h('div', { key: 'a', className: 'ainews-a' }, `${say(t, 'answer')}${card.a}`))
-          children.push(
-            h(
-              'div',
-              {
-                key: 'card',
-                className: 'ainews-card',
-                role: 'button',
-                tabIndex: 0,
-                onClick,
-                onDoubleClick,
-                onKeyDown: (event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    setRevealed((value) => !value)
-                  }
-                },
-              },
-              body,
-            ),
-          )
-        }
-        children.push(h('div', { key: 'hint', className: 'ainews-hint' }, say(t, 'learnHint')))
-
-        return shell(t, {
-          chip: say(t, 'learnChip'),
-          hint: say(t, 'learnChipHint'),
-          expanded: open,
-          onToggle: toggle,
-          onClose: () => setOpen(false),
-          children,
-        })
-      }
+    function roundRect(context, x, y, w, h, radius) {
+      const r = Math.min(radius, w / 2, h / 2);
+      context.beginPath();
+      context.moveTo(x + r, y);
+      context.arcTo(x + w, y, x + w, y + h, r);
+      context.arcTo(x + w, y + h, x, y + h, r);
+      context.arcTo(x, y + h, x, y, r);
+      context.arcTo(x, y, x + w, y, r);
+      context.closePath();
     }
 
-    function apply(ctx) {
-      const runCommand = async (sessionId, line) => {
+    // ------------------------------------------------------------------- paint
+
+    const INK = {
+      deep: '#06222e',
+      mid: '#0a3242',
+      light: '#0f4a5c',
+      sand: '#d9c39a',
+      sandDark: '#b79a6a',
+      paper: 'rgba(255,255,255,0.075)',
+      paperHover: 'rgba(255,255,255,0.15)',
+      line: 'rgba(255,255,255,0.18)',
+      text: '#eaf6fb',
+      dim: '#9db8c4',
+      accent: '#5eead4',
+      warm: '#fcd34d',
+      fish: '#3b82f6',
+      fishLight: '#dbeafe',
+    };
+
+    function paintWater(context, w, h, time) {
+      const water = context.createLinearGradient(0, 0, 0, h);
+      water.addColorStop(0, INK.mid);
+      water.addColorStop(0.55, INK.deep);
+      water.addColorStop(1, '#04161e');
+      context.fillStyle = water;
+      context.fillRect(0, 0, w, h);
+      // light shafts
+      context.save();
+      context.globalAlpha = 0.06;
+      context.fillStyle = '#bff3ff';
+      for (let i = 0; i < 3; i += 1) {
+        const x = (w * (0.2 + i * 0.28)) + Math.sin(time * 0.00013 + i) * 40;
+        context.beginPath();
+        context.moveTo(x, 0);
+        context.lineTo(x + 90, 0);
+        context.lineTo(x + 260, h);
+        context.lineTo(x + 120, h);
+        context.closePath();
+        context.fill();
+      }
+      context.restore();
+      // sand
+      context.fillStyle = INK.sand;
+      context.beginPath();
+      context.moveTo(0, h - 34);
+      context.bezierCurveTo(w * 0.25, h - 58, w * 0.55, h - 16, w, h - 48);
+      context.lineTo(w, h);
+      context.lineTo(0, h);
+      context.closePath();
+      context.fill();
+      context.fillStyle = 'rgba(0,0,0,0.12)';
+      context.beginPath();
+      context.moveTo(0, h - 22);
+      context.bezierCurveTo(w * 0.3, h - 40, w * 0.6, h - 10, w, h - 34);
+      context.lineTo(w, h);
+      context.lineTo(0, h);
+      context.closePath();
+      context.fill();
+    }
+
+    function paintKelp(context, w, h, time) {
+      context.save();
+      context.strokeStyle = 'rgba(74,222,190,0.35)';
+      context.lineCap = 'round';
+      for (let i = 0; i < 5; i += 1) {
+        const baseX = w * (0.1 + i * 0.19);
+        const sway = Math.sin(time * 0.0009 + i) * 12;
+        context.lineWidth = 5 - (i % 2);
+        context.beginPath();
+        context.moveTo(baseX, h - 26);
+        context.bezierCurveTo(baseX + sway, h - 90, baseX - sway, h - 150, baseX + sway * 0.6, h - 210);
+        context.stroke();
+      }
+      context.restore();
+    }
+
+    function paintBubbles(context, w, h, time) {
+      context.save();
+      context.strokeStyle = 'rgba(190,240,255,0.35)';
+      context.lineWidth = 1;
+      for (let i = 0; i < 16; i += 1) {
+        const seed = i * 97.13;
+        const speed = 0.012 + (i % 3) * 0.004;
+        const x = (seed * 1.7) % w;
+        const y = h - ((time * speed + seed * 3) % (h + 60));
+        const radius = 2 + (i % 4);
+        context.beginPath();
+        context.arc(x + Math.sin(time * 0.001 + i) * 6, y, radius, 0, Math.PI * 2);
+        context.stroke();
+      }
+      context.restore();
+    }
+
+    /** The mascot: a chubby blue fish, the same silhouette family as the desktop pet. */
+    function paintFish(context, x, y, scale, facing, time) {
+      const wag = Math.sin(time * 0.004) * 0.35;
+      context.save();
+      context.translate(x, y);
+      context.scale(facing * scale, scale);
+      // tail
+      context.fillStyle = INK.fish;
+      context.beginPath();
+      context.moveTo(-34, 0);
+      context.quadraticCurveTo(-52, -16 - wag * 12, -66, -6 - wag * 18);
+      context.quadraticCurveTo(-52, 0, -66, 6 + wag * 18);
+      context.quadraticCurveTo(-52, 16 + wag * 12, -34, 0);
+      context.fill();
+      // body
+      const body = context.createLinearGradient(-30, -24, 30, 24);
+      body.addColorStop(0, '#60a5fa');
+      body.addColorStop(1, INK.fish);
+      context.fillStyle = body;
+      context.beginPath();
+      context.ellipse(2, 0, 36, 26, 0, 0, Math.PI * 2);
+      context.fill();
+      // belly
+      context.fillStyle = 'rgba(219,234,254,0.55)';
+      context.beginPath();
+      context.ellipse(4, 9, 24, 13, 0, 0, Math.PI * 2);
+      context.fill();
+      // dorsal fin
+      context.fillStyle = '#2563eb';
+      context.beginPath();
+      context.moveTo(-8, -24);
+      context.quadraticCurveTo(2, -38, 14, -22);
+      context.closePath();
+      context.fill();
+      // side fin
+      context.fillStyle = 'rgba(255,255,255,0.28)';
+      context.beginPath();
+      context.ellipse(-2, 10, 10, 6, 0.5, 0, Math.PI * 2);
+      context.fill();
+      // eye
+      context.fillStyle = '#ffffff';
+      context.beginPath();
+      context.arc(18, -6, 6.5, 0, Math.PI * 2);
+      context.fill();
+      context.fillStyle = '#0b1a24';
+      context.beginPath();
+      context.arc(19.5, -6, 3.4, 0, Math.PI * 2);
+      context.fill();
+      context.fillStyle = 'rgba(255,255,255,0.9)';
+      context.beginPath();
+      context.arc(20.5, -7.5, 1.2, 0, Math.PI * 2);
+      context.fill();
+      // blush + smile
+      context.fillStyle = 'rgba(248,113,113,0.45)';
+      context.beginPath();
+      context.ellipse(10, 8, 5, 3, 0, 0, Math.PI * 2);
+      context.fill();
+      context.strokeStyle = 'rgba(11,26,36,0.8)';
+      context.lineWidth = 1.4;
+      context.beginPath();
+      context.arc(14, 4, 5, 0.15, 1.1);
+      context.stroke();
+      context.restore();
+    }
+
+    function paintHeader(context, w, state, t) {
+      context.save();
+      context.textBaseline = 'middle';
+      context.font = '600 18px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+      context.fillStyle = INK.text;
+      context.fillText(say(t, 'title'), 24, 34);
+      context.font = '11.5px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+      context.fillStyle = INK.dim;
+      const week = state.report && state.report.week > 0 ? say(t, 'week', { n: state.report.week }) : '';
+      const meta = [week, say(t, 'tokens')].filter(Boolean).join(' · ');
+      context.textAlign = 'right';
+      context.fillText(meta, w - 24, 34);
+      context.textAlign = 'left';
+      if (state.report && state.report.offline) {
+        context.fillStyle = INK.warm;
+        context.fillText(say(t, 'offline'), 24, 58);
+      }
+      context.restore();
+    }
+
+    function paintNewsCard(context, card, item, state, t) {
+      const hovered = state.hover === card.index;
+      context.save();
+      roundRect(context, card.x, card.y, card.w, card.h, 10);
+      context.fillStyle = hovered ? INK.paperHover : INK.paper;
+      context.fill();
+      context.strokeStyle = hovered ? 'rgba(94,234,212,0.65)' : INK.line;
+      context.lineWidth = 1;
+      context.stroke();
+
+      const pad = 12;
+      const chipW = item.keyword ? Math.min(96, context.measureText(item.keyword).width + 84) : 0;
+      context.font = '12.5px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+      context.fillStyle = INK.text;
+      const titleWidth = card.w - pad * 2 - (item.keyword ? 74 : 0);
+      wrapLines((text) => context.measureText(text).width, item.title, titleWidth, 2)
+        .forEach((line, index) => context.fillText(line, card.x + pad, card.y + 22 + index * 17));
+
+      context.font = '10.5px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+      context.fillStyle = INK.dim;
+      const meta = [item.source, item.date].filter(Boolean).join(' · ');
+      context.fillText(meta, card.x + pad, card.y + card.h - 13);
+
+      if (item.keyword) {
+        const label = item.keyword.length > 10 ? `${item.keyword.slice(0, 10)}…` : item.keyword;
+        context.font = '10.5px ui-monospace, SFMono-Regular, Consolas, monospace';
+        const width = Math.min(96, context.measureText(label).width + 16);
+        const bx = card.x + card.w - width - 10;
+        const by = card.y + card.h - 26;
+        roundRect(context, bx, by, width, 18, 9);
+        context.fillStyle = 'rgba(94,234,212,0.16)';
+        context.fill();
+        context.strokeStyle = 'rgba(94,234,212,0.5)';
+        context.stroke();
+        context.fillStyle = INK.accent;
+        context.fillText(label, bx + 8, by + 12);
+        void chipW;
+      }
+      context.restore();
+    }
+
+    function paintLesson(context, rect, state, t) {
+      const lesson = state.report && state.report.lesson;
+      context.save();
+      roundRect(context, rect.x, rect.y, rect.w, rect.h, 12);
+      context.fillStyle = 'rgba(252,211,77,0.08)';
+      context.fill();
+      context.strokeStyle = 'rgba(252,211,77,0.35)';
+      context.lineWidth = 1;
+      context.stroke();
+
+      const pad = 16;
+      context.font = '11px ui-monospace, SFMono-Regular, Consolas, monospace';
+      context.fillStyle = INK.warm;
+      const label = lesson && lesson.topic ? `${say(t, 'lesson')} · ${lesson.topic}` : say(t, 'lesson');
+      context.fillText(label, rect.x + pad, rect.y + 20);
+
+      if (!lesson) {
+        context.font = '12px ui-sans-serif, system-ui, "PingFang SC", sans-serif';
+        context.fillStyle = INK.dim;
+        context.fillText(say(t, 'loading'), rect.x + pad, rect.y + 48);
+        context.restore();
+        return;
+      }
+
+      context.font = '600 15px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+      context.fillStyle = INK.text;
+      context.fillText(lesson.title, rect.x + pad, rect.y + 44);
+
+      context.font = '12px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+      context.fillStyle = 'rgba(234,246,251,0.82)';
+      wrapLines((text) => context.measureText(text).width, lesson.one, rect.w - pad * 2, 2)
+        .forEach((line, index) => context.fillText(line, rect.x + pad, rect.y + 66 + index * 16));
+
+      context.font = '11.5px ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+      context.fillStyle = INK.dim;
+      if (state.answerOpen) {
+        context.fillStyle = INK.warm;
+        const answer = `${say(t, 'answer')}：${lesson.a}`;
+        wrapLines((text) => context.measureText(text).width, answer, rect.w - pad * 2, 2)
+          .forEach((line, index) => context.fillText(line, rect.x + pad, rect.y + 96 + index * 15));
+      } else {
+        context.fillText(`${say(t, 'question')}：${lesson.q}`, rect.x + pad, rect.y + 98);
+        context.fillStyle = 'rgba(157,184,196,0.7)';
+        context.textAlign = 'right';
+        context.fillText(say(t, 'hintCard'), rect.x + rect.w - pad, rect.y + rect.h - 12);
+        context.textAlign = 'left';
+      }
+      context.restore();
+    }
+
+    function paintFlash(context, w, h, state, t) {
+      if (!state.flash) return;
+      context.save();
+      context.font = '12px ui-sans-serif, system-ui, "PingFang SC", sans-serif';
+      const text = state.flash;
+      const width = context.measureText(text).width + 28;
+      const x = (w - width) / 2;
+      const y = h - 26;
+      roundRect(context, x, y, width, 26, 13);
+      context.fillStyle = state.flashOk ? 'rgba(94,234,212,0.92)' : 'rgba(248,113,113,0.92)';
+      context.fill();
+      context.fillStyle = '#04212b';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillText(text, w / 2, y + 13.5);
+      context.restore();
+    }
+
+    /** One frame. Pure function of state + time, so the painter is debuggable. */
+    function paint(context, w, h, state, time, t) {
+      context.clearRect(0, 0, w, h);
+      paintWater(context, w, h, time);
+      paintKelp(context, w, h, time);
+      paintBubbles(context, w, h, time);
+      paintHeader(context, w, state, t);
+
+      const swimming = state.report && state.report.items.length > 0;
+      const fishX = swimming ? (w * 0.5 + Math.sin(time * 0.00045) * w * 0.28) : -100;
+      const fishY = h - 84 + Math.sin(time * 0.0011) * 8;
+      const facing = Math.cos(time * 0.00045) >= 0 ? 1 : -1;
+
+      if (!state.report) {
+        context.font = '13px ui-sans-serif, system-ui, "PingFang SC", sans-serif';
+        context.fillStyle = INK.dim;
+        context.textAlign = 'center';
+        context.fillText(state.error ? `${say(t, 'error')}：${state.error}` : say(t, 'loading'), w / 2, h / 2);
+        context.textAlign = 'left';
+      } else {
+        const cards = layoutNews(state.report.items.length, w, h);
+        state.report.items.forEach((item, index) => {
+          if (cards[index]) paintNewsCard(context, cards[index], item, state, t);
+        });
+        paintLesson(context, layoutLesson(w, h), state, t);
+      }
+      paintFish(context, fishX, fishY, 1, facing, time);
+      paintFlash(context, w, h, state, t);
+    }
+
+    // ------------------------------------------------------------------- panel
+
+    const PanelIcon = () => h('svg', {
+      width: 20, height: 20, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': 'true',
+    }, [
+      h('path', {
+        key: 'cup',
+        d: 'M4 7h9v4.2A4.3 4.3 0 0 1 8.7 15.5h-.4A4.3 4.3 0 0 1 4 11.2V7Z',
+        stroke: 'currentColor', strokeWidth: 1.4, strokeLinejoin: 'round',
+      }),
+      h('path', {
+        key: 'handle',
+        d: 'M13 8.2h1.3a1.9 1.9 0 0 1 0 3.8H13',
+        stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round',
+      }),
+      h('path', {
+        key: 'steam',
+        d: 'M7 4.6c.6-.8-.6-1.5 0-2.3M10 4.6c.6-.8-.6-1.5 0-2.3',
+        stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', opacity: 0.7,
+      }),
+    ]);
+
+    function AinewsCanvas(props) {
+      const t = props.t;
+      const hostRef = useRef(null);
+      const canvasRef = useRef(null);
+      const stateRef = useRef({ report: null, error: '', hover: -1, answerOpen: false, flash: '', flashOk: true, lesson: null });
+      const frameRef = useRef(0);
+      const flashTimer = useRef(0);
+      const clickTimer = useRef(0);
+      const dprRef = useRef(1);
+      const [revision, setRevision] = useState(0);
+
+      const load = useCallback(async (nextCard) => {
+        const state = stateRef.current;
         try {
-          if (typeof sessionId !== 'string' || sessionId === '') throw new Error('no session')
-          return await ctx.remote.commands.execute(sessionId, line, [])
+          const url = `/dsh-ainews/api/report${nextCard ? '?next=1' : ''}`;
+          const response = await fetch(url, { cache: 'no-store' });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const report = parseReport(await response.json());
+          if (!report) throw new Error('empty report');
+          if (nextCard && report.lesson) state.answerOpen = false;
+          state.report = report;
+          state.error = '';
         } catch (error) {
-          return { ok: false, error: { message: error instanceof Error ? error.message : String(error) } }
+          state.error = error instanceof Error ? error.message : String(error);
         }
-      }
+        setRevision((value) => value + 1);
+      }, []);
 
-      const installDictionaries = () => {
-        const locale = ctx.get && ctx.get('locale')
-        if (!locale || typeof locale.register !== 'function') return false
-        ctx.effect(() => locale.register('ainews', DICTIONARIES), 'ainews: dictionaries')
-        return true
-      }
-      if (!installDictionaries()) {
-        ctx.inject(['locale'], () => {
-          installDictionaries()
-        })
-      }
+      const flash = useCallback((text, ok) => {
+        const state = stateRef.current;
+        state.flash = text;
+        state.flashOk = ok;
+        window.clearTimeout(flashTimer.current);
+        flashTimer.current = window.setTimeout(() => {
+          state.flash = '';
+          setRevision((value) => value + 1);
+        }, 1800);
+      }, []);
 
-      const NewsDock = makeNews(runCommand)
-      const LearnDock = makeLearn(runCommand)
+      const onPointer = useCallback((event) => {
+        const canvas = canvasRef.current;
+        if (!canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        const state = stateRef.current;
+        const regions = [];
+        if (state.report) {
+          layoutNews(state.report.items.length, rect.width, rect.height)
+            .forEach((card) => regions.push({ ...card, kind: 'news' }));
+          regions.push({ ...layoutLesson(rect.width, rect.height), kind: 'lesson' });
+        }
+        return { hit: hitTest(regions, x, y), x, y };
+      }, []);
 
-      ctx.slots.inject('conversation.composer.dock', function* () {
-        yield ctx.slots.register(
-          { name: 'conversation.composer.dock', id: 'ainews.news', order: 902, locale: 'ainews', inject: () => ({}) },
-          NewsDock,
-        )
-        yield ctx.slots.register(
-          { name: 'conversation.composer.dock', id: 'ainews.learn', order: 903, locale: 'ainews', inject: () => ({}) },
-          LearnDock,
-        )
-      })
+      const onMove = useCallback((event) => {
+        const found = onPointer(event);
+        const state = stateRef.current;
+        const hover = found && found.hit && found.hit.kind === 'news' ? found.hit.index : -1;
+        if (hover !== state.hover) {
+          state.hover = hover;
+          const canvas = canvasRef.current;
+          if (canvas) canvas.style.cursor = hover >= 0 || (found && found.hit) ? 'pointer' : 'default';
+          setRevision((value) => value + 1);
+        }
+      }, [onPointer]);
+
+      const onClick = useCallback(async (event) => {
+        const found = onPointer(event);
+        if (!found || !found.hit) return;
+        const state = stateRef.current;
+        if (found.hit.kind === 'news') {
+          const item = state.report.items[found.hit.index];
+          if (!item) return;
+          const target = item.keyword || item.title;
+          const ok = await copyText(target);
+          flash(ok ? `${say(t, 'copied')}：${target}` : say(t, 'copyFailed'), ok);
+          setRevision((value) => value + 1);
+          return;
+        }
+        window.clearTimeout(clickTimer.current);
+        clickTimer.current = window.setTimeout(() => {
+          state.answerOpen = !state.answerOpen;
+          setRevision((value) => value + 1);
+        }, 220);
+      }, [onPointer, flash, t]);
+
+      const onDoubleClick = useCallback((event) => {
+        const found = onPointer(event);
+        if (!found || !found.hit || found.hit.kind !== 'lesson') return;
+        window.clearTimeout(clickTimer.current);
+        load(true);
+      }, [onPointer, load]);
+
+      useEffect(() => {
+        load(false);
+        const canvas = canvasRef.current;
+        const host = hostRef.current;
+        if (!canvas || !host) return undefined;
+
+        const resize = () => {
+          const ratio = Math.min(2, window.devicePixelRatio || 1);
+          const width = Math.max(320, host.clientWidth);
+          const height = Math.max(320, host.clientHeight);
+          dprRef.current = ratio;
+          canvas.width = Math.round(width * ratio);
+          canvas.height = Math.round(height * ratio);
+          canvas.style.width = `${width}px`;
+          canvas.style.height = `${height}px`;
+          setRevision((value) => value + 1);
+        };
+        resize();
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+        if (observer) observer.observe(host);
+
+        const tick = (time) => {
+          frameRef.current = window.requestAnimationFrame(tick);
+          const context = canvas.getContext('2d');
+          if (!context) return;
+          context.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
+          paint(context, host.clientWidth, host.clientHeight, stateRef.current, time, t);
+        };
+        frameRef.current = window.requestAnimationFrame(tick);
+        return () => {
+          window.cancelAnimationFrame(frameRef.current);
+          window.clearTimeout(flashTimer.current);
+          window.clearTimeout(clickTimer.current);
+          if (observer) observer.disconnect();
+        };
+        // revision changes only re-arm the loop inputs; painting reads refs
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [load, t, revision]);
+
+      return h('div', {
+        ref: hostRef,
+        className: 'ainews-canvas-host',
+        onMouseMove: onMove,
+        onClick: onClick,
+        onDoubleClick: onDoubleClick,
+        style: {
+          position: 'relative',
+          width: '100%',
+          height: '100%',
+          minHeight: '320px',
+          overflow: 'hidden',
+          background: INK.deep,
+        },
+      }, h('canvas', { ref: canvasRef, 'aria-label': say(t, 'title'), role: 'img' }));
     }
+
+    function MainView(props) {
+      return h(AinewsCanvas, { t: props.t });
+    }
+
+    const PANEL_ID = 'ainews.canvas';
 
     return {
-      inject: ['slots', 'remote', 'remote.commands'],
-      apply,
-      __test: { say, copyText, parseNews, parseLearn, DICTIONARIES, FALLBACK, STYLE, makeNews, makeLearn },
-    }
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        const installDictionaries = () => {
+          const locale = ctx.get('locale');
+          if (!locale || typeof locale.register !== 'function') return undefined;
+          return ctx.effect(() => locale.register('ainews', DICTIONARIES), 'dsh-ainews: dictionaries');
+        };
+        if (installDictionaries() === undefined) {
+          ctx.inject(['locale'], () => installDictionaries());
+        }
+
+        try {
+          ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+            name: 'sidebar.panellist',
+            id: PANEL_ID,
+            order: 120,
+            label: () => 'AI 早茶',
+            locale: 'ainews',
+          }, PanelIcon));
+        } catch {
+          /* older shell: no sidebar rail */
+        }
+
+        try {
+          ctx.slots.inject('main', () => ctx.slots.register({
+            name: 'main',
+            key: PANEL_ID,
+            locale: 'ainews',
+          }, MainView));
+        } catch {
+          /* older shell: no full panel */
+        }
+      },
+      __test: { say, parseReport, layoutNews, layoutLesson, hitTest, wrapLines, roundRect: typeof roundRect, paint, DICTIONARIES, FALLBACK, PANEL_ID },
+    };
   },
-})
+});

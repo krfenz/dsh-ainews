@@ -1,86 +1,114 @@
-# dsh-ainews · AI Morning Tea — Details
+# dsh-ainews · AI Morning Tea — design details
 
-> For users and maintainers: why it is built this way, how data flows, and what to do when it breaks.
+> For users and maintainers: why it is a canvas, how the data flows, and how it fails.
 
-## 1. Design choices
+## 1. What it is
 
-**Only do the "quick glance" job.** An AI digest is usually a web page or a long push notification.
-This plug-in aims smaller: two tiny chips next to the composer — five headlines, one learning card.
+A **canvas view** in the workspace (`main` slot, opened from the `AI Morning Tea` icon in the sidebar
+rail via `sidebar.panellist`) — not a dock chip, not a popover, not a web page:
 
-**No page, no portal.** It registers in `conversation.composer.dock`, next to the host's
-`ContextMeter` and `activity` pills. No `document.body` writes, no fixed overlay — the lessons from
-earlier plug-ins: overlays get clipped, cover the composer, or drift on theme change.
+- a chubby blue fish (hand-painted with the 2D canvas API, in the silhouette family of the blue
+  desktop-pet fish) patrols the floor of the aquarium;
+- this week's five AI headlines float as paper-boat cards — **click one to copy its keyword**;
+- today's AI-basics card rests on the sand — **click to reveal the answer, double-click for the next one**;
+- kelp, bubbles, light shafts and the sand are painted on the same `<canvas>`: no images, no webfonts.
 
-**Two chips since 1.1.** News and learning are different kinds of attention: one is a scan-and-copy
-loop, the other a stop-and-think loop. They are separate entries (`新闻` / `知识`), each with its own
-compact popover capped at 320 px that opens upward from the dock row without covering the composer.
+## 2. Design decisions
 
-**Fewer buttons.** A news row *is* the button: clicking it copies the headline keyword (the title
-when nothing matches), and the copy result flashes in the popover footer. The knowledge card needs
-no "next" button: click reveals the answer, double-click swaps the card, and a 220 ms timer keeps a
-double-click from being read as two clicks. UI strings come from the host locale seat (`t`), so the
-panel follows the DSH language setting rather than the browser language.
+**A canvas, not a panel.** The first two versions shipped as composer-dock chips; the user's verdict was
+"this looks like a web page". Pet-style plugins earn their place by owning an area, so this version takes
+the whole workspace through the `main` slot and turns the information into objects inside a living scene.
 
-**The plug-in never calls a model.** A panel that summarizes would spend tokens every time it is
-opened, and a plug-in cannot see the user's model choice, budget or cancel semantics. So v1 keeps
-"spend tokens" strictly for conversations the user starts deliberately.
+**No new route for a page.** The rail icon plus `main` is DSH's own panel mechanism — one `PANEL_ID`
+serves as the `sidebar.panellist` `id` and the `main` `key`. No iframe, no `document.body` append.
 
-## 2. Data flow
+**The canvas reads one local route.** A full-area panel belongs to no session, so it cannot run the
+`/ainews` command. The host registers `GET /dsh-ainews/api/report` (`ctx.webServer.register`, exact
+kind, `cache-control: no-store`); `?next=1` returns another lesson card. The route is read-only and
+returns JSON; the network refresh itself is throttled to once every 30 minutes.
+
+**No model calls from the plugin.** Browsing, flipping cards and copying are local and cost **zero
+tokens**; summaries and follow-up questions stay in the conversation, where the user asks for them
+(`ainews_brief` / `ainews_learn`).
+
+**Copy comes from the host locale.** Every string on the canvas comes from `t`
+(`locale.register('ainews', {zh, en})`) and follows the DSH language setting; `navigator.language`
+is only a first-paint fallback.
+
+**No buttons.** A headline row is the button; the lesson card distinguishes single click (reveal) from
+double click (next) with a 220 ms timer, so a double click never reveals by accident. On a successful
+copy the fish blows a bubble and a small pill flashes "Copied: Gemini".
+
+## 3. Data flow
 
 ```
-[5 RSS feeds] --fetch(4s timeout, ETag)--> [lib/feed.js parse]
+[5 public RSS feeds] --fetch(4s timeout, ETag)--> [lib/feed.js parse]
         --> [lib/cache.js: feeds/*.json, 48h TTL]
         --> [lib/rank.js: 7-day window × source weight × topic × freshness]
-        --> [lib/keywords.js: canonical keyword per headline, 0 token]
-        --> [index.js: news payload / knowledge payload]
-        --> [/ainews command] --> [client.js popovers]
+        --> [index.js: buildReport()] --GET /dsh-ainews/api/report--> [client.js canvas]
+        --> [/ainews, ainews_* tools] --> summaries and lessons in the conversation
 ```
 
 Ranking (`lib/rank.js`):
 
 ```
 score = source weight
-      × max(0.4, 1 - ageDays/7 × 0.6)      # freshness; older than 7 days is dropped
-      × topic boost (official 1.18, agents 1.12, safety 1.10, reasoning 1.08, open 1.06, benchmark 1.05)
-dedupe: lower-cased, punctuation-stripped title keeps the highest score
+      × max(0.4, 1 - ageDays/7 × 0.6)     # freshness; older than 7 days is dropped
+      × topic boost                       # official / safety / model / open …
+      × keyword boost                     # hits in the AI vocabulary
 ```
 
-## 3. Panel protocol
+Titles are deduplicated after normalization (best score wins) and sorted by score → date → title.
 
-`/ainews news` returns one pipe-delimited line per entry; the client only renders, never refetches:
+## 4. Sources
+
+| Source | RSS | Role |
+|---|---|---|
+| Hugging Face Blog | `huggingface.co/blog/feed.xml` | models and datasets |
+| OpenAI News | `openai.com/news/rss.xml` | official releases |
+| Google AI Blog | `blog.google/technology/ai/rss/` | official research |
+| MIT Tech Review | `technologyreview.com/feed/` | analysis |
+| Hacker News | `news.ycombinator.com/rss` | keyword-filtered AI stories |
+
+The list lives in `SOURCES` in `lib/feed.js`; that is the only place to edit.
+
+## 5. Failure modes
+
+| Situation | Behaviour |
+|---|---|
+| One feed times out or 404s | That source is labelled (`failureLabel`); the rest still rank, the canvas shows a note |
+| Every feed fails but a cache exists | `offline: true`, an "offline cache" badge, never a blank screen |
+| Every feed fails with no cache | The canvas shows "Fetch failed" and the reason; reopening retries |
+| Host without `webServer` | Tools and commands still register; the canvas shows a load error |
+| Clipboard denied | A "Copy failed" pill, no exception |
+
+## 6. Files
 
 ```
-标题|AI 新闻 · 第 49 周|5 条 · 0 token
-条目|1|OpenAI ships a reasoning model|OpenAI|12/4|OpenAI
-条目|2|Gemini API gets agent updates|Google AI|12/3|Gemini
-尾注|抓取于 12/6 15:30 · 5 源
-警示|Hacker News: timeout
+index.js            tools, /ainews command, GET /dsh-ainews/api/report
+client.js           canvas view: rail icon + main slot + 2D painting + interactions
+lib/feed.js         RSS fetch and parse
+lib/rank.js         ranking, dedupe, 7-day heat
+lib/cache.js        feeds/*.json cache (48h TTL, memory fallback)
+lib/cards.js        40 lesson cards across 5 topics
+lib/keywords.js     keyword extraction for copy
+locale/{zh,en}.json marketplace title/description + canvas copy
+docs/DETAIL.*.md    this document
 ```
 
-`/ainews learn` and `/ainews next` return one card line with the answer attached (the client hides
-it until the reader clicks):
+## 7. Uninstall and data
 
-```
-知识|注意力机制|一句话|自查题|答案|基础概念
-```
+The plugin never writes the profile or `cordis.patch.yml`; its only state is the feed cache under
+`<DSH home>/ainews/<profile>/feeds/`. Uninstalling keeps the cache; reinstalling reuses it.
 
-## 4. Cards
+## 8. FAQ
 
-40 cards across 5 topics: foundations, architecture, training, serving, applications. Each has a
-one-liner, a self-check question and its answer. The daily card is chosen by UTC day modulo, so
-everyone sees the same card on the same day.
+**Why copy instead of open?** Opening a link leaves the workspace; a copied keyword can be pasted into
+search or straight into a question for the agent.
 
-## 5. FAQ
+**Why hide the answer until clicked?** A self-check is only useful if you think first.
 
-**Why does a row copy a keyword instead of opening the article?** Opening a browser tab leaves DSH;
-copying the keyword keeps the conversation going — paste it into the chat and ask the agent about it.
+**Can I change the sources?** Edit `SOURCES` in `lib/feed.js`; nothing else needs to change.
 
-**Why "离线缓存" (offline cache)?** All five feeds failed (no network, proxy, rate limit). The panel
-still shows the last cache and stamps its age.
-
-**Can I add a feed?** Add one entry to `SOURCES` in `lib/feed.js` (id/name/url/weight/keywordOnly)
-and run the tests. The parser only relies on the five standard RSS 2.0 tags.
-
-## 6. Uninstall
-
-Remove the plug-in; `<DSH home>/ainews/` holding the feed cache can be deleted at any time.
+**Where is the refresh button?** Reopening the panel fetches the latest cache; the same 30-minute
+throttle applies, so there is nothing to press.

@@ -14,10 +14,11 @@ function rssFor(title, { date = new Date(), summary = 'AI model news' } = {}) {
   </channel></rss>`;
 }
 
-/** Fake host context that records tool/command registrations. */
+/** Fake host context that records tool/command/route registrations. */
 function fakeContext(home) {
   const tools = [];
   const commands = [];
+  const routes = [];
   const ctx = {
     get(key) {
       if (key === 'profileContext') return { home, name: 'test' };
@@ -25,10 +26,11 @@ function fakeContext(home) {
     },
     provide() {},
     inject(deps, callback) {
-      const scope = {};
+      const scope = { effect: (factory) => factory() };
       for (const dep of deps) {
         if (dep === 'tools') scope.tools = { register: (definition) => tools.push(definition) };
         else if (dep === 'commands') scope.commands = { register: (definition) => commands.push(definition) };
+        else if (dep === 'webServer') scope.webServer = { register: (route) => { routes.push(route); return () => {}; } };
         else return;
       }
       callback(scope);
@@ -37,7 +39,24 @@ function fakeContext(home) {
     on() {},
   };
   apply(ctx);
-  return { tools, commands };
+  return { tools, commands, routes };
+}
+
+/** Drive a registered webServer route with a minimal request/response pair. */
+function callRoute(route, url = route.path, method = 'GET') {
+  return new Promise((resolve) => {
+    const response = {
+      statusCode: 200,
+      headers: {},
+      setHeader(name, value) {
+        this.headers[name] = value;
+      },
+      end(chunk) {
+        resolve({ status: this.statusCode, headers: this.headers, body: String(chunk || '') });
+      },
+    };
+    route.handler({ method, url }, response);
+  });
 }
 
 async function withHome(fn) {
@@ -231,4 +250,51 @@ test('helpers clamp values and compute a positive week number', () => {
   const week = weekNumber(Date.parse('2026-12-06T12:00:00Z'));
   assert.ok(week >= 1 && week <= 53, `week ${week}`);
   assert.equal(typeof DAY, 'number');
+});
+
+test('registers the canvas report route and answers JSON', async () => {
+  await withHome(async (home) => {
+    const restore = stubFetch({ huggingface: 'Hugging Face ships an open model' });
+    try {
+      const { routes } = fakeContext(home);
+      assert.equal(routes.length, 1);
+      assert.equal(routes[0].path, '/dsh-ainews/api/report');
+      const response = await callRoute(routes[0]);
+      assert.equal(response.status, 200);
+      const payload = JSON.parse(response.body);
+      assert.ok(payload.week > 0);
+      assert.ok(payload.items.length >= 1);
+      assert.equal(typeof payload.items[0].title, 'string');
+      assert.equal(typeof payload.items[0].source, 'string');
+      assert.ok(payload.lesson && payload.lesson.title);
+      assert.equal(typeof payload.lesson.q, 'string');
+      assert.equal(response.headers['cache-control'], 'no-store');
+    } finally {
+      restore();
+    }
+  });
+});
+
+test('the canvas route serves a different card when asked for the next one', async () => {
+  await withHome(async (home) => {
+    const restore = stubFetch({ huggingface: 'Hugging Face ships an open model' });
+    try {
+      const { routes } = fakeContext(home);
+      const first = JSON.parse((await callRoute(routes[0], '/dsh-ainews/api/report')).body);
+      const next = JSON.parse((await callRoute(routes[0], '/dsh-ainews/api/report?next=1')).body);
+      assert.ok(first.lesson && next.lesson);
+      assert.notEqual(first.lesson.id, next.lesson.id);
+    } finally {
+      restore();
+    }
+  });
+});
+
+test('the canvas route rejects non-GET requests', async () => {
+  await withHome(async (home) => {
+    const { routes } = fakeContext(home);
+    const response = await callRoute(routes[0], routes[0].path, 'POST');
+    assert.equal(response.status, 405);
+    assert.match(response.body, /method not allowed/);
+  });
 });

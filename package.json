@@ -1,16 +1,16 @@
 {
   "name": "dsh-ainews",
-  "version": "1.1.1",
+  "version": "2.0.0",
   "private": false,
   "type": "module",
-  "description": "AI 早茶 · 输入栏里的两枚小胶囊：0 token 的本周 AI 新闻（点一条复制关键词）与每天一张 AI 基础卡（单击看答案、双击换一张）。English: two composer-dock chips — a 0-token weekly AI-news list whose headlines copy their keyword, and one AI-basics card a day with click-to-reveal answers.",
+  "description": "AI 早茶 · 工作区里的一块 canvas：蓝色小肥鱼游动的水族箱，本周 AI 新闻像小纸船一样漂着（点一条复制关键词），沙上放着今天的一张 AI 基础卡（单击看答案、双击换一张）。浏览 0 token。English: a canvas area in the workspace — an aquarium with a chubby blue fish, this week's AI headlines floating as paper boats (click to copy a keyword) and one AI-basics card on the sand (click to reveal, double-click for the next). Browsing costs no tokens.",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
     "ai-news",
     "learning",
     "rss",
-    "dock"
+    "canvas"
   ],
   "main": "./index.js",
   "exports": {

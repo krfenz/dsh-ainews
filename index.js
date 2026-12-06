@@ -339,6 +339,41 @@ function buildTools(ctx, service) {
   ];
 }
 
+/**
+ * One JSON snapshot for the canvas view: the same ranking the tools use, plus
+ * today's card. The browser cannot run session commands, so the panel reads
+ * this route instead.
+ */
+async function buildReport(service, { days = 7, count = 5, now = Date.now(), nextCard = false } = {}) {
+  const news = await service.refresh({ force: false });
+  const pool = filterByTopic(news.items, '').filter((item) => isAiRelated(`${item.title} ${item.summary}`));
+  const ranked = rank(pool, { days, count, now });
+  const items = withKeywords(ranked.slice(0, count)).map((item) => ({
+    title: item.title,
+    source: item.sourceName,
+    date: shortDate(item.date),
+    keyword: item.keyword,
+    why: item.why,
+  }));
+  const card = nextCard ? randomCard(CARDS, cardForDay(CARDS, now)?.id) : cardForDay(CARDS, now);
+  return {
+    week: weekNumber(now),
+    days,
+    fetchedAt: news.fetchedAt,
+    offline: news.offline === true,
+    items,
+    failures: (Array.isArray(news.failures) ? news.failures : []).map((failure) => `${failure.name}: ${failure.error}`),
+    lesson: card ? {
+      id: card.id,
+      topic: topicName(card.topic, 'zh'),
+      title: card.title.zh,
+      one: card.one,
+      q: card.q,
+      a: card.a,
+    } : null,
+  };
+}
+
 function buildCommand(service) {
   return {
     definitionId: 'dsh-ainews:command',
@@ -403,6 +438,38 @@ export function apply(ctx) {
   ctx.inject(['commands'], (scope) => {
     scope.commands.register(buildCommand(service));
   });
+
+  // The canvas view lives outside any session, so it reads one JSON route
+  // instead of running a session command. Older hosts without the web server
+  // simply skip this block and keep the tools/command surfaces.
+  try {
+    ctx.inject(['webServer'], (scope) => {
+      scope.effect(() => scope.webServer.register({
+        kind: 'exact',
+        path: `/${PLUGIN_NAME}/api/report`,
+        async handler(req, res) {
+          res.setHeader('content-type', 'application/json; charset=utf-8');
+          res.setHeader('cache-control', 'no-store');
+          if (req.method !== 'GET' && req.method !== 'HEAD') {
+            res.statusCode = 405;
+            res.end(JSON.stringify({ error: 'method not allowed' }));
+            return;
+          }
+          try {
+            const url = new URL(req.url || '/', 'http://localhost');
+            const nextCard = url.searchParams.get('next') === '1';
+            const report = await buildReport(service, { nextCard });
+            res.end(JSON.stringify(report));
+          } catch (error) {
+            res.statusCode = 503;
+            res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+          }
+        },
+      }), 'dsh-ainews: report route');
+    });
+  } catch {
+    /* host without webServer: the canvas stays empty and shows its own hint */
+  }
 
   if (typeof ctx.provide === 'function') {
     ctx.provide('ainews', {

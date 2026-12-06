@@ -1,212 +1,222 @@
-import test from 'node:test';
+/**
+ * The canvas client ships without a bundler: the shell evaluates the file and
+ * reads the module table. These tests evaluate the same source with the same
+ * globals the shell provides, so a broken registration or a stray DOM write
+ * fails here instead of in the running host.
+ */
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const CLIENT = fileURLToPath(new URL('../client.js', import.meta.url));
+const here = fileURLToPath(new URL('.', import.meta.url));
+const SOURCE = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
 
-async function loadBundle() {
-  const source = await readFile(CLIENT, 'utf8');
-  const registrations = [];
-  const effects = [];
-  const injected = [];
-  const dictionaries = [];
-  const window = { __ModuleLoader__: { load: (mod) => registrations.push(mod) } };
-  const run = new Function('window', 'document', `${source}\n//# sourceURL=client.js`);
-  run(window, {});
-  const mod = registrations[0];
-  assert.equal(mod.id, 'dsh-ainews');
-  const require = () => ({
-    createElement: (type, props, ...children) => ({ type, props, children }),
-    useState: (initial) => [initial, () => {}],
-    useEffect: (fn) => {
-      fn();
+function loadBundle() {
+  let definition = null;
+  const window = {
+    __ModuleLoader__: {
+      load(value) {
+        definition = value;
+      },
     },
-    useCallback: (fn) => fn,
-    useRef: (initial) => ({ current: initial }),
-  });
-  return { bundle: mod.factory(require), registrations, effects, injected, dictionaries };
+  };
+  const requireStub = (name) => {
+    if (name === 'react') {
+      return {
+        createElement: () => null,
+        useState: (initial) => [initial, () => {}],
+        useEffect: () => {},
+        useCallback: (fn) => fn,
+        useRef: (initial) => ({ current: initial }),
+      };
+    }
+    throw new Error(`unexpected require: ${name}`);
+  };
+  const document = {};
+  // eslint-disable-next-line no-new-func
+  const run = new Function('window', 'document', SOURCE);
+  run(window, document);
+  assert.ok(definition, 'window.__ModuleLoader__.load was called');
+  return definition.factory(requireStub);
 }
 
-function fakeClient({ execute } = {}) {
-  const client = {
+function fakeClient() {
+  const state = {
     registrations: [],
     effects: [],
     injected: [],
-    dictionaries: [],
-    get(key) {
-      if (key === 'locale') return { register: (ns, dicts) => { client.dictionaries.push({ ns, dicts }); return () => {} } }
-      return undefined
+    dictionary: null,
+  };
+  const slots = {
+    inject(name, factory) {
+      factory();
+    },
+    register(options, component) {
+      state.registrations.push({ ...options, component });
+      return () => {};
+    },
+  };
+  const locale = {
+    register(namespace, dictionaries) {
+      state.dictionary = { namespace, dictionaries };
+      return () => {};
+    },
+  };
+  const ctx = {
+    remote: undefined,
+    get(name) {
+      if (name === 'locale') return locale;
+      return undefined;
     },
     effect(factory) {
-      const cleanup = factory()
-      client.effects.push(cleanup)
+      if (typeof factory !== 'function') return undefined;
+      const dispose = factory();
+      state.effects.push(typeof dispose === 'function');
+      return () => {};
     },
-    inject(deps, callback) {
-      client.injected.push(deps)
-      callback({ locale: { register: (ns, dicts) => { client.dictionaries.push({ ns, dicts }); return () => {} } } })
+    inject(names, callback) {
+      state.injected.push(names);
+      callback(ctx);
     },
-    slots: {
-      inject: (name, factory) => {
-        client.slotName = name
-        for (const registration of factory()) client.registrations.push(registration)
-      },
-      register: (options, component) => ({ ...options, component }),
-    },
-    remote: { commands: { execute: execute || (async () => ({ ok: true, value: { result: { kind: 'success', text: '' } } })) } },
-  }
-  return client
+    slots,
+  };
+  return { ctx, state };
 }
 
-test('registers two dock chips: news then knowledge', async () => {
-  const { bundle } = await loadBundle()
-  const client = fakeClient()
-  bundle.apply(client)
-  assert.equal(client.slotName, 'conversation.composer.dock')
-  assert.equal(client.registrations.length, 2)
-  assert.deepEqual(
-    client.registrations.map((entry) => entry.id),
-    ['ainews.news', 'ainews.learn'],
-  )
-  assert.deepEqual(
-    client.registrations.map((entry) => entry.order),
-    [902, 903],
-  )
-  for (const entry of client.registrations) assert.equal(entry.locale, 'ainews')
-  assert.deepEqual(bundle.inject, ['slots', 'remote', 'remote.commands'])
-})
+test('registers a rail icon and a main canvas panel with the same id', () => {
+  const bundle = loadBundle();
+  const { ctx, state } = fakeClient();
+  bundle.apply(ctx);
+  const rail = state.registrations.find((entry) => entry.name === 'sidebar.panellist');
+  const main = state.registrations.find((entry) => entry.name === 'main');
+  assert.ok(rail, 'sidebar.panellist registration');
+  assert.ok(main, 'main registration');
+  assert.equal(rail.id, bundle.__test.PANEL_ID);
+  assert.equal(main.key, bundle.__test.PANEL_ID);
+  assert.equal(rail.locale, 'ainews');
+  assert.equal(main.locale, 'ainews');
+  assert.equal(typeof rail.component, 'function');
+  assert.equal(typeof main.component, 'function');
+});
 
-test('hands both dictionaries to the locale service through a disposable effect', async () => {
-  const { bundle } = await loadBundle()
-  const client = fakeClient()
-  bundle.apply(client)
-  assert.equal(client.dictionaries.length, 1)
-  assert.equal(client.dictionaries[0].ns, 'ainews')
-  assert.deepEqual(Object.keys(client.dictionaries[0].dicts).sort(), ['en', 'zh'])
-  assert.equal(client.effects.length, 1)
-  assert.equal(typeof client.effects[0], 'function')
-})
+test('hands its dictionaries to the locale service through a disposable effect', () => {
+  const bundle = loadBundle();
+  const { ctx, state } = fakeClient();
+  bundle.apply(ctx);
+  assert.equal(state.dictionary.namespace, 'ainews');
+  assert.deepEqual(Object.keys(state.dictionary.dictionaries).sort(), ['en', 'zh']);
+  assert.equal(state.dictionary.dictionaries.zh.panel, 'AI 早茶');
+  assert.equal(state.dictionary.dictionaries.en.panel, 'AI Morning Tea');
+  assert.deepEqual(state.effects, [true]);
+});
 
-test('both languages expose exactly the same UI keys', async () => {
-  const { bundle } = await loadBundle()
-  const { en, zh } = bundle.__test.DICTIONARIES
-  assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort())
-  for (const key of Object.keys(en)) {
-    assert.equal(typeof en[key], 'string')
-    assert.ok(en[key].length > 0, key)
-    assert.ok(zh[key].length > 0, key)
+test('every language carries the same keys', () => {
+  const { DICTIONARIES } = loadBundle().__test;
+  assert.deepEqual(Object.keys(DICTIONARIES.en).sort(), Object.keys(DICTIONARIES.zh).sort());
+});
+
+test('say() never leaks a raw key', () => {
+  const { say, FALLBACK } = loadBundle().__test;
+  assert.equal(say(undefined, 'panel'), FALLBACK.panel);
+  assert.equal(say(() => 'panel', 'panel'), FALLBACK.panel);
+  assert.equal(say(() => '', 'copied'), FALLBACK.copied);
+  assert.equal(say(() => 'Leer', 'weekly', { n: 3 }), 'Leer');
+  assert.equal(say((key, vars) => `${key}:${vars.n}`, 'week', { n: 3 }), 'week:3');
+});
+
+test('parseReport keeps the fields the painter needs', () => {
+  const { parseReport } = loadBundle().__test;
+  const report = parseReport({
+    week: 50,
+    items: [
+      { title: 'Gemini gets mid-conversation instructions', source: 'Google', date: '12/3', keyword: 'Gemini' },
+      { title: '', source: 'x' },
+      { nope: true },
+    ],
+    lesson: { title: '注意力机制', one: '给每个 token 一个「看重」的权重', q: '为什么除 √d_k？', a: '把点积方差拉回 1。', topic: '基础概念' },
+    offline: true,
+    failures: ['hf: timeout'],
+  });
+  assert.equal(report.week, 50);
+  assert.equal(report.items.length, 1);
+  assert.equal(report.items[0].keyword, 'Gemini');
+  assert.equal(report.items[0].index, 0);
+  assert.equal(report.lesson.title, '注意力机制');
+  assert.equal(report.offline, true);
+  assert.equal(report.failures.length, 1);
+  assert.equal(parseReport(null), null);
+  assert.equal(parseReport({}).items.length, 0);
+});
+
+test('news cards tile into a grid inside the canvas bounds', () => {
+  const { layoutNews } = loadBundle().__test;
+  const cards = layoutNews(5, 900, 600);
+  assert.equal(cards.length, 5);
+  for (const card of cards) {
+    assert.ok(card.x >= 0 && card.x + card.w <= 900, 'horizontal bounds');
+    assert.ok(card.y >= 0 && card.y + card.h <= 600, 'vertical bounds');
   }
-})
+  // no overlap between two neighbouring cards
+  assert.ok(cards[1].x >= cards[0].x + cards[0].w);
+});
 
-test('say falls back to the bundled dictionary, never to the raw key', async () => {
-  const { bundle } = await loadBundle()
-  const { say, DICTIONARIES, FALLBACK } = bundle.__test
-  assert.equal(say(null, 'newsChip'), FALLBACK.newsChip)
-  assert.equal(say(() => 'x', 'newsChip'), 'x')
-  assert.equal(say((key) => key, 'newsChip'), FALLBACK.newsChip)
-  assert.equal(say(() => { throw new Error('boom') }, 'learnChip'), FALLBACK.learnChip)
-  assert.ok(Object.values(DICTIONARIES).every((dict) => dict.newsChip.length > 0))
-  assert.equal(say((key) => `zh:${key}`, 'newsChip'), 'zh:newsChip')
-})
+test('hitTest finds the card under the pointer and nothing outside', () => {
+  const { layoutNews, layoutLesson, hitTest } = loadBundle().__test;
+  const cards = layoutNews(3, 800, 600);
+  const first = cards[0];
+  assert.equal(hitTest(cards, first.x + 5, first.y + 5).index, 0);
+  assert.equal(hitTest(cards, -10, -10), null);
+  const lesson = layoutLesson(800, 600);
+  assert.equal(hitTest([{ ...lesson, kind: 'lesson' }], lesson.x + 10, lesson.y + 10).kind, 'lesson');
+});
 
-test('parseNews reads the host protocol into rows with keywords', async () => {
-  const { bundle } = await loadBundle()
-  const text = [
-    '标题|AI 新闻 · 第 50 周|5 条 · 0 token',
-    '条目|1|OpenAI ships a reasoning model|OpenAI|12/4|OpenAI',
-    '条目|2|Gemini API gets agent updates|Google AI|12/3|Gemini',
-    '尾注|抓取于 04:28 · 5 源',
-    '警示|Hacker News: timeout',
-  ].join('\n')
-  const news = bundle.__test.parseNews(text)
-  assert.equal(news.title, 'AI 新闻 · 第 50 周')
-  assert.equal(news.meta, '5 条 · 0 token')
-  assert.equal(news.items.length, 2)
-  assert.deepEqual(news.items[0], {
-    n: '1',
-    title: 'OpenAI ships a reasoning model',
-    source: 'OpenAI',
-    date: '12/4',
-    keyword: 'OpenAI',
-  })
-  assert.equal(news.foot, '抓取于 04:28 · 5 源')
-  assert.equal(news.warning, 'Hacker News: timeout')
-})
+test('wrapLines caps the number of lines and marks the ellipsis', () => {
+  const { wrapLines } = loadBundle().__test;
+  const measure = (text) => text.length * 7;
+  const lines = wrapLines(measure, '一周的新闻标题通常很长，需要两行以内展示，这里再多写一些字让它溢出', 70, 2);
+  assert.equal(lines.length, 2);
+  assert.ok(lines[1].endsWith('…'));
+  assert.deepEqual(wrapLines(measure, '', 70, 2), []);
+});
 
-test('parseLearn reads the single knowledge line', async () => {
-  const { bundle } = await loadBundle()
-  const card = bundle.__test.parseLearn('知识|注意力机制|一句话|自测问|自测答|基础概念')
-  assert.deepEqual(card, { title: '注意力机制', one: '一句话', q: '自测问', a: '自测答', topic: '基础概念' })
-  assert.equal(bundle.__test.parseLearn('nothing here'), null)
-})
-
-test('the parsers still read the 1.0 payload, so a page refresh never empties the panel', async () => {
-  const { bundle } = await loadBundle()
-  const news = bundle.__test.parseNews([
-    '早安|AI 早茶 · 第 49 周',
-    '热榜|Gemini API supports mid-conversation instructions|Google AI|12/3',
-    '热榜|OpenAI publishes a joint statement|OpenAI|12/4',
-    '画布|3,1,4|一,二,三',
-  ].join('\n'))
-  assert.equal(news.title, 'AI 早茶 · 第 49 周')
-  assert.equal(news.items.length, 2)
-  assert.equal(news.items[1].title, 'OpenAI publishes a joint statement')
-  assert.equal(news.items[1].source, 'OpenAI')
-  assert.equal(news.items[0].n, '1')
-
-  const card = bundle.__test.parseLearn('一学|注意力机制|一句话|自测问')
-  assert.deepEqual(card, { title: '注意力机制', one: '一句话', q: '自测问', a: '', topic: '' })
-})
-
-test('copyText resolves true only when the clipboard accepts the write', async () => {
-  const { bundle } = await loadBundle()
-  const { copyText } = bundle.__test
-  const hadNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-  const writes = []
-  try {
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { clipboard: { writeText: async (text) => writes.push(text) } },
-    })
-    assert.equal(await copyText('Gemini'), true)
-    assert.deepEqual(writes, ['Gemini'])
-    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} })
-    assert.equal(await copyText('nope'), false)
-  } finally {
-    if (hadNavigator) Object.defineProperty(globalThis, 'navigator', hadNavigator)
-    else delete globalThis.navigator
-  }
-})
-
-test('the style stays inside the dock: tokens, no fixed layer, no document writes', async () => {
-  const { bundle } = await loadBundle()
-  const source = await readFile(CLIENT, 'utf8')
-  assert.match(bundle.__test.STYLE, /--dsw-alias-label-primary/)
-  assert.match(bundle.__test.STYLE, /--dsw-alias-card-fill/)
-  assert.doesNotMatch(bundle.__test.STYLE, /position:\s*fixed/)
-  assert.doesNotMatch(source, /document\.(head|body|createElement)/)
-  assert.doesNotMatch(source, /createPortal/)
-  assert.match(source, /locale\.register\('ainews'/)
-})
-
-test('both chips render a closed state without a translator or session', async () => {
-  const { bundle } = await loadBundle()
-  const News = bundle.__test.makeNews(async () => ({ ok: true, value: { text: '' } }))
-  const Learn = bundle.__test.makeLearn(async () => ({ ok: true, value: { text: '' } }))
-  const news = News({})
-  const learn = Learn({})
-  assert.equal(news.type, 'div')
-  assert.equal(news.props.className, 'ainews-wrap')
-  assert.equal(learn.props.className, 'ainews-wrap')
-  const chip = news.children[0][0]
-  assert.equal(chip.type, 'button')
-  assert.equal(chip.props['aria-expanded'], false)
-})
-
-test('a missing session command surface degrades to an error, not a throw', async () => {
-  const { bundle } = await loadBundle()
-  const client = fakeClient()
-  client.remote = undefined
-  bundle.apply(client)
-  assert.equal(client.registrations.length, 2)
-})
+test('the paint pipeline runs against a 2d context stub', () => {
+  const { paint } = loadBundle().__test;
+  const calls = [];
+  const gradient = { addColorStop() {} };
+  const context = new Proxy({}, {
+    get(target, key) {
+      if (key === 'measureText') return (text) => ({ width: String(text).length * 7 });
+      if (key === 'createLinearGradient') return () => gradient;
+      if (['canvas', 'globalAlpha', 'fillStyle', 'strokeStyle', 'lineWidth', 'font', 'textAlign', 'textBaseline', 'lineCap'].includes(key)) {
+        return target[key];
+      }
+      return (...args) => {
+        calls.push([key, ...args]);
+      };
+    },
+    set(target, key, value) {
+      target[key] = value;
+      return true;
+    },
+  });
+  const state = {
+    report: {
+      week: 50,
+      items: [{ index: 0, title: 'Gemini API', source: 'Google', date: '12/3', keyword: 'Gemini' }],
+      lesson: { title: '注意力机制', one: '一句话', q: '问题', a: '答案', topic: '基础概念' },
+      offline: false,
+      failures: [],
+    },
+    hover: 0,
+    answerOpen: true,
+    flash: '已复制：Gemini',
+    flashOk: true,
+  };
+  paint(context, 900, 600, state, 1234, undefined);
+  const names = calls.map(([name]) => name);
+  assert.ok(names.includes('fillRect'), 'paints water');
+  assert.ok(names.includes('fillText'), 'paints text');
+  assert.ok(names.includes('arc'), 'paints fish and bubbles');
+  assert.ok(names.indexOf('fillText') >= 0);
+});
