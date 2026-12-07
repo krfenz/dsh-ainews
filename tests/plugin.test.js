@@ -44,7 +44,7 @@ function fakeContext(home, { llm } = {}) {
 }
 
 /** Drive a registered webServer route with a minimal request/response pair. */
-function callRoute(route, { url = route.path, method = 'GET', body = null } = {}) {
+function callRoute(route, { url = route.path, method = 'GET', body = null, headers = {} } = {}) {
   return new Promise((resolve) => {
     const response = {
       statusCode: 200,
@@ -60,6 +60,7 @@ function callRoute(route, { url = route.path, method = 'GET', body = null } = {}
     const request = {
       method,
       url,
+      headers: { host: '127.0.0.1:6099', ...headers },
       on(event, handler) {
         handlers[event] = handler;
         return this;
@@ -388,5 +389,27 @@ test('the translate route rejects GET and reports a missing model', async () => 
     });
     assert.equal(noModel.status, 502);
     assert.match(JSON.parse(noModel.body).error, /no translation model/);
+  });
+});
+
+test('the routes refuse a foreign Origin', async () => {
+  await withHome(async (home) => {
+    const { routes } = fakeContext(home);
+    const report = routes.find((route) => route.path.endsWith('/api/report'));
+    const translate = routes.find((route) => route.path.endsWith('/api/translate'));
+
+    const foreignGet = await callRoute(report, { headers: { origin: 'https://example.com' } });
+    assert.equal(foreignGet.status, 403);
+    assert.match(JSON.parse(foreignGet.body).error, /cross-origin/);
+
+    const foreignPost = await callRoute(translate, {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Any headline' }),
+      headers: { origin: 'https://example.com' },
+    });
+    assert.equal(foreignPost.status, 403);
+
+    const sameOriginGet = await callRoute(report, { headers: { origin: 'http://127.0.0.1:6099' } });
+    assert.equal(sameOriginGet.status, 200);
   });
 });

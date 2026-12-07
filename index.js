@@ -48,6 +48,27 @@ function safeGet(ctx, key) {
   }
 }
 
+/**
+ * The canvas only ever calls these routes from the page the host itself served.
+ * A foreign page in the same browser (or a stray local tab) sends a different
+ * `Origin`, so refuse it: translation costs a model call, and the report is
+ * still worth keeping off other tabs' reach. Requests without an `Origin`
+ * header (curl, health probes) are allowed only on a loopback host.
+ */
+function sameOrigin(req) {
+  const host = String(req?.headers?.host ?? '').toLowerCase();
+  const bare = host.replace(/:\d+$/, '');
+  const loopback = bare === 'localhost' || bare === '127.0.0.1' || bare === '[::1]' || bare === '::1';
+  const origin = req?.headers?.origin;
+  if (typeof origin !== 'string' || origin.length === 0) return loopback;
+  try {
+    const from = new URL(origin);
+    return from.host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
+}
+
 /** Read a small JSON body; anything malformed or oversized resolves to null. */
 function readJsonBody(req, limit = 8 * 1024) {
   return new Promise((resolve) => {
@@ -486,6 +507,11 @@ export function apply(ctx, config) {
         async handler(req, res) {
           res.setHeader('content-type', 'application/json; charset=utf-8');
           res.setHeader('cache-control', 'no-store');
+          if (!sameOrigin(req)) {
+            res.statusCode = 403;
+            res.end(JSON.stringify({ error: 'cross-origin request refused' }));
+            return;
+          }
           if (req.method !== 'GET' && req.method !== 'HEAD') {
             res.statusCode = 405;
             res.end(JSON.stringify({ error: 'method not allowed' }));
@@ -511,6 +537,11 @@ export function apply(ctx, config) {
         async handler(req, res) {
           res.setHeader('content-type', 'application/json; charset=utf-8');
           res.setHeader('cache-control', 'no-store');
+          if (!sameOrigin(req)) {
+            res.statusCode = 403;
+            res.end(JSON.stringify({ error: 'cross-origin request refused' }));
+            return;
+          }
           if (req.method !== 'POST') {
             res.statusCode = 405;
             res.end(JSON.stringify({ error: 'method not allowed' }));
