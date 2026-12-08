@@ -51,10 +51,11 @@
 ## 安装
 
 ```bash
-dsh plugin install dsh-ainews
+dsh plugin install @krfenz/dsh-ainews   # npm 包（npm 上 dsh-ainews 与既有 dsh-ai-news 太像，故用 scope）
+dsh plugin install dsh-ainews          # 市场条目（git pin）
 ```
 
-或在「插件」里安装 `dsh-ainews`。依赖 `engines.dsh >= 0.2.2-rc.5`（需要 `main` 槽位与 `webServer`）。
+或在「插件」里安装。依赖 `engines.dsh >= 0.2.2-rc.5`（需要 `main` 槽位与 `webServer`）。
 卸载不删数据，重新装回来接着积累。
 
 ## 测试
