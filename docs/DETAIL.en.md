@@ -42,7 +42,7 @@ copy the fish blows a bubble and a small pill flashes "Copied: Gemini".
 ## 3. Data flow
 
 ```
-[5 public RSS feeds] --fetch(4s timeout, ETag)--> [lib/feed.js parse]
+[5 public RSS feeds] --fetch(8s timeout, ETag)--> [lib/feed.js parse]
         --> [lib/cache.js: feeds/*.json, 48h TTL]
         --> [lib/rank.js: 7-day window × source weight × topic × freshness]
         --> [index.js: buildReport()] --GET /dsh-ainews/api/report--> [client.js canvas]
@@ -77,7 +77,8 @@ The list lives in `SOURCES` in `lib/feed.js`; that is the only place to edit.
 | Situation | Behaviour |
 |---|---|
 | One feed times out or 404s | That source is labelled (`failureLabel`); the rest still rank, the canvas shows a note |
-| Every feed fails but a cache exists | `offline: true`, an "offline cache" badge, never a blank screen |
+| Every feed fails but a cache exists | items still drawn, `failures` listed; `offline` only when nothing is showable |
+| Cache inside the 48 h TTL | `cachedOnly: true`, a "local cache" badge — no network call, not an error |
 | Every feed fails with no cache | The canvas shows "Fetch failed" and the reason; reopening retries |
 | Host without `webServer` | Tools and commands still register; the canvas shows a load error |
 | Clipboard denied | A "Copy failed" pill, no exception |

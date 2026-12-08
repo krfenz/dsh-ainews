@@ -37,7 +37,7 @@
 ## 3. 数据流
 
 ```
-[5 个公开 RSS] --fetch(4s timeout, ETag)--> [lib/feed.js 解析]
+[5 个公开 RSS] --fetch(8s timeout, ETag)--> [lib/feed.js 解析]
         --> [lib/cache.js: feeds/*.json, TTL 48h]
         --> [lib/rank.js: 7 天窗口 × 来源权重 × 主题 × 新鲜度]
         --> [index.js: buildReport()] --GET /dsh-ainews/api/report--> [client.js 画布]
@@ -72,7 +72,8 @@ score = 来源权重
 | 场景 | 表现 |
 |---|---|
 | 单个源超时/404 | 该源标记 `failureLabel`，其余照常；画布顶部显示提示 |
-| 全部源失败，但有缓存 | `offline: true`，画布显示「离线缓存」角标，不白屏 |
+| 全部源失败，但有缓存 | 照常显示缓存条目并列出 `failures`；只有无可显示内容才 `offline: true` |
+| 命中 48 小时缓存 | `cachedOnly: true`，画布角标「本地缓存」——不联网是正常路径，不算失败 |
 | 全部源失败且无缓存 | 画布显示「抓取失败」+ 原因，可点侧边栏再次打开重试 |
 | 宿主没有 `webServer` | 插件照常注册工具与命令，画布显示加载失败提示（不影响会话） |
 | 复制剪贴板被拒 | 底部闪「复制失败」，不抛错 |

@@ -132,6 +132,7 @@ window.__ModuleLoader__.load({
         items: clean,
         lesson,
         offline: payload.offline === true,
+        cachedOnly: payload.cachedOnly === true,
         failures: Array.isArray(payload.failures) ? payload.failures : [],
       };
     }
@@ -400,6 +401,9 @@ window.__ModuleLoader__.load({
       if (state.report && state.report.offline) {
         context.fillStyle = INK.warm;
         context.fillText(say(t, 'offline'), 24, 58);
+      } else if (state.report && state.report.cachedOnly) {
+        context.fillStyle = INK.dim;
+        context.fillText(say(t, 'cached'), 24, 58);
       }
       context.restore();
     }

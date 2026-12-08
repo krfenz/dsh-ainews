@@ -227,8 +227,36 @@ test('offline mode degrades to a warning instead of throwing', async () => {
       const result = await commands[0].handler({ rawInput: '' });
       assert.equal(result.kind, 'success');
       assert.match(result.text, /^警示\|/m);
-      assert.match(result.text, /离线缓存/);
+      assert.match(result.text, /离线无缓存/);
       assert.match(result.text, /^条目\|/m);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
+test('a fresh disk cache is reported as cache mode, not a failure', async () => {
+  await withHome(async (home) => {
+    const restore = stubFetch({ 'openai.com': 'OpenAI keeps a warm cache' });
+    try {
+      const first = fakeContext(home);
+      await first.commands[0].handler({ rawInput: '' });
+    } finally {
+      restore();
+    }
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => {
+      throw new Error('fetch must not be called while the cache is fresh');
+    };
+    try {
+      const { tools } = fakeContext(home);
+      const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+      const brief = await byName.ainews_brief.execute({ count: 3 });
+      assert.doesNotMatch(brief.text, /离线模式/);
+      assert.match(brief.text, /本地缓存/);
+      const sources = await byName.ainews_sources.execute({});
+      assert.match(sources.text, /本次没有重新抓取/);
+      assert.doesNotMatch(sources.text, /全部源都失败/);
     } finally {
       globalThis.fetch = original;
     }

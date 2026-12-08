@@ -159,7 +159,7 @@ function createNewsService(ctx) {
         if (!force && cached?.fresh && Array.isArray(cached.data?.items)) usable[source.id] = cached.data;
       }
       const missing = force ? SOURCES : SOURCES.filter((source) => !usable[source.id]);
-      const collected = await collectNews(missing, { timeoutMs: 4000, cachedById });
+      const collected = await collectNews(missing, { timeoutMs: 8000, cachedById });
       const statuses = [];
       const items = [];
       const failures = [];
@@ -199,13 +199,18 @@ function createNewsService(ctx) {
         items.push(...result.items);
         statuses.push({ id: source.id, name: source.name, items: result.items.length, fetchedAt: result.fetchedAt, cached: false });
       }
-      const anyFresh = statuses.some((status) => !status.cached && !status.error);
+      // `offline` means "nothing to show", not "served from the 48h cache":
+      // a fresh cache is the normal, zero-network path and must not be reported
+      // as a failure (v2.1.3 fix — it used to claim all five sources failed).
+      const fetchedCount = statuses.filter((status) => !status.cached && !status.error).length;
+      const allFailed = SOURCES.length > 0 && failures.length >= SOURCES.length;
       report = {
         items,
         statuses,
         failures,
         fetchedAt: Date.now(),
-        offline: !anyFresh,
+        offline: items.length === 0 || allFailed,
+        cachedOnly: fetchedCount === 0 && items.length > 0,
         degraded: cache.degraded(),
       };
       return report;
@@ -228,7 +233,8 @@ function briefLines(news, { days = 7, count = 5, topic = '', now = Date.now() } 
   const pool = filterByTopic(news.items, topic).filter((item) => isAiRelated(`${item.title} ${item.summary}`));
   const ranked = rank(pool, { days, count, now });
   const lines = [];
-  if (news.offline) lines.push(`⚠ 离线模式：全源抓取失败，显示缓存（${clock(news.fetchedAt)}）`);
+  if (news.offline) lines.push(`⚠ 离线模式：抓取失败且无可用缓存（${clock(news.fetchedAt)}）`);
+  else if (news.cachedOnly) lines.push(`📦 本地缓存：48 小时内抓过，本次未联网（${clock(news.fetchedAt)}）`);
   lines.push(`AI 早茶 · 第 ${weekNumber(now)} 周 · 最近 ${days} 天`);
   if (ranked.length === 0) {
     lines.push('本周没有抓到相关新闻；试试 /ainews sources 看各源状态。');
@@ -262,9 +268,9 @@ function newsPayload(news, { days = 7, count = 5, now = Date.now() } = {}) {
   }
   const statuses = Array.isArray(news.statuses) ? news.statuses : [];
   const failures = Array.isArray(news.failures) ? news.failures : [];
-  const offline = news.offline ? ' · 离线缓存' : '';
+  const mode = news.offline ? ' · 离线无缓存' : news.cachedOnly ? ' · 本地缓存' : '';
   const okSources = statuses.filter((status) => !status.error).length;
-  lines.push(`尾注|抓取于 ${clock(news.fetchedAt)} · ${okSources} 源${offline}`);
+  lines.push(`尾注|抓取于 ${clock(news.fetchedAt)} · ${okSources} 源${mode}`);
   if (failures.length > 0) {
     lines.push(`警示|${failures.map((failure) => `${failure.name}: ${failure.error}`).join('；')}`);
   }
@@ -287,8 +293,9 @@ function sourcesText(news, now = Date.now()) {
     const state = status.error ? `失败：${status.error}` : status.cached ? (status.stale ? '缓存（源失败）' : '缓存命中') : '已更新';
     lines.push(`· ${status.name}：${status.items} 条 · ${state} · ${clock(status.fetchedAt)}`);
   }
-  if (news.failures.length > 0) lines.push(`⚠ ${news.failures.length} 个源失败，面板会显示缓存内容。`);
-  if (news.offline) lines.push('⚠ 全部源都失败，当前为离线缓存模式。');
+  if (news.failures.length > 0) lines.push(`⚠ ${news.failures.length} 个源失败，其余正常。`);
+  if (news.offline) lines.push('⚠ 全部源都失败，且没有可显示的缓存。');
+  else if (news.cachedOnly) lines.push('📦 全部命中了 48 小时内缓存，本次没有重新抓取。');
   return lines.join('\n');
 }
 
@@ -410,6 +417,7 @@ async function buildReport(service, { days = 7, count = 5, now = Date.now(), nex
     days,
     fetchedAt: news.fetchedAt,
     offline: news.offline === true,
+    cachedOnly: news.cachedOnly === true,
     items,
     failures: (Array.isArray(news.failures) ? news.failures : []).map((failure) => `${failure.name}: ${failure.error}`),
     lesson: card ? {
