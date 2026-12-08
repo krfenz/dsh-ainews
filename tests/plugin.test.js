@@ -263,6 +263,36 @@ test('a fresh disk cache is reported as cache mode, not a failure', async () => 
   });
 });
 
+test('a timed-out fetch is retried once with a patient timeout', async () => {
+  await withHome(async (home) => {
+    const original = globalThis.fetch;
+    const seen = new Map();
+    const rss = (title) => `<rss><channel><item><title>${title}</title><link>https://example.test/a</link>`
+      + `<pubDate>${new Date(Date.now() - 24 * 3600 * 1000).toUTCString()}</pubDate></item></channel></rss>`;
+    globalThis.fetch = async (url) => {
+      const attempt = (seen.get(url) ?? 0) + 1;
+      seen.set(url, attempt);
+      if (attempt === 1) throw new Error('The operation was aborted due to timeout');
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => rss('Retried headline about AI agents'),
+      };
+    };
+    try {
+      const { commands } = fakeContext(home);
+      const result = await commands[0].handler({ rawInput: '' });
+      assert.equal(result.kind, 'success');
+      assert.equal([...seen.values()].every((count) => count === 2), true, JSON.stringify([...seen.values()]));
+      assert.doesNotMatch(result.text, /离线模式|抓取失败/);
+      assert.match(result.text, /Retried headline/);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
 test('tools execute against the same local pipeline', async () => {
   await withHome(async (home) => {
     const restore = stubFetch({

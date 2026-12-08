@@ -159,7 +159,17 @@ function createNewsService(ctx) {
         if (!force && cached?.fresh && Array.isArray(cached.data?.items)) usable[source.id] = cached.data;
       }
       const missing = force ? SOURCES : SOURCES.filter((source) => !usable[source.id]);
-      const collected = await collectNews(missing, { timeoutMs: 8000, cachedById });
+      // The desktop host's fetch stack is slower than plain Node on some
+      // networks, so a slow feed gets one patient retry before it counts as a
+      // failure. Timeouts are the only error that is retried (no 404 loops).
+      let collected = await collectNews(missing, { timeoutMs: 8000, cachedById });
+      const timedOut = (collected.results ?? []).filter((entry) => entry.error && /timeout|aborted/i.test(String(entry.error)));
+      if (timedOut.length > 0) {
+        const retrySources = missing.filter((source) => timedOut.some((entry) => entry.id === source.id));
+        const retried = await collectNews(retrySources, { timeoutMs: 15000, cachedById });
+        const byId = new Map((retried.results ?? []).map((entry) => [entry.id, entry]));
+        collected = { ...collected, results: collected.results.map((entry) => byId.get(entry.id) ?? entry) };
+      }
       const statuses = [];
       const items = [];
       const failures = [];
