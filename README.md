@@ -89,3 +89,5 @@ the 2D canvas API: no images, no external fonts, host locale for all copy. Data 
 RSS feeds, parsed, ranked and cached locally; the canvas reads `GET /dsh-ainews/api/report`.
 
 See [docs/DETAIL.en.md](docs/DETAIL.en.md) for the design, the ranking formula and the failure modes.
+
+更多插件 / More by krfenz: <https://krfenz.github.io/dsh-plugin-showcase/>
