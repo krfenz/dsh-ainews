@@ -1,6 +1,6 @@
 # dsh-ainews · AI 早茶
 
-<p align="center"><img src="docs/hero.gif" alt="AI 早茶画布：蓝色小肥鱼、新闻纸船与每日知识卡" width="760"></p>
+![AI 早茶演示：蓝色小肥鱼水族箱、本周 AI 新闻纸船、每日知识卡](docs/hero.gif)
 
 > 工作区里的一块 canvas：一只蓝色小肥鱼游动的水族箱。本周 AI 新闻像小纸船一样漂在水里，
 > **点一条就复制它的关键词**；沙上放着今天的一张 AI 基础卡，**单击看答案、双击换一张**。
@@ -54,7 +54,7 @@
 
 ```bash
 # npm 包（已发布 2.1.5；npm 上 dsh-ainews 与既有 dsh-ai-news 太像，故用 scope）
-dsh plugin --profile <profile> add @krfenz/dsh-ainews@2.1.5
+dsh plugin --profile <profile> add @krfenz/dsh-ainews@2.1.6
 ```
 
 或在 DSH 的「插件」页 / 插件市场里按 git pin 安装（与市场条目同一份仓库）。依赖 `engines.dsh >= 0.2.2-rc.5`（需要 `main` 槽位与 `webServer`）。
